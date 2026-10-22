@@ -1,0 +1,22 @@
+build
+
+devel
+
+install
+
+log/*
+
+.catkin_workspace
+
+.vscode
+
+.cache
+
+__pycache__
+
+*~
+*.pcd
+!pb2025_nav_bringup/pcd/reality/dona.pcd
+# Map YAML/PGM, documentation, plugins and source Makefiles are versioned.
+# Generated diagnostics, build outputs and point-cloud snapshots are ignored
+# by the repository-root .gitignore.

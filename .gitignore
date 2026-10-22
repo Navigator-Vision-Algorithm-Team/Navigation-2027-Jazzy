@@ -1,0 +1,38 @@
+# Build outputs
+build/
+install/
+log/
+devel/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.cache/
+
+# Colcon/CMake generated files
+compile_commands.json
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+
+# Runtime/log artifacts
+*.log
+*.bak*
+/ros_ws/frames_*.gv
+/ros_ws/frames_*.pdf
+
+# Point-LIO keeps a tracked guide in its case-sensitive Log directory.
+!ros_ws/src/pb2025_sentry_nav/point_lio/Log/
+ros_ws/src/pb2025_sentry_nav/point_lio/Log/*
+!ros_ws/src/pb2025_sentry_nav/point_lio/Log/guide.md
+
+# Point cloud maps are managed separately from this source repository.
+*.pcd
+*.pcd.*
+
+.vscode/
+.DS_Store
+._*
+TODU.md
