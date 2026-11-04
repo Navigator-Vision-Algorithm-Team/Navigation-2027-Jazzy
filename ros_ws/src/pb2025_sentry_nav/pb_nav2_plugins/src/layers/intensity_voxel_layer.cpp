@@ -119,7 +119,7 @@ void IntensityVoxelLayer::updateBounds(
   useExtraBounds(min_x, min_y, max_x, max_y);
 
   bool current = true;
-  std::vector<nav2_costmap_2d::Observation> observations, clearing_observations;
+  ObservationList observations, clearing_observations;
 
   // get the marking observations
   current = getMarkingObservations(observations) && current;
@@ -132,12 +132,25 @@ void IntensityVoxelLayer::updateBounds(
 
   // raytrace freespace
   for (const auto & clearing_observation : clearing_observations) {
+#ifdef PB_NAV2_LYRICAL_API
+    raytraceFreespace(*clearing_observation, min_x, min_y, max_x, max_y);
+#else
     raytraceFreespace(clearing_observation, min_x, min_y, max_x, max_y);
+#endif
   }
 
   // place the new obstacles into a priority queue... each with a priority of zero to begin with
-  for (const auto & obs : observations) {
+  for (const auto & observation : observations) {
+#ifdef PB_NAV2_LYRICAL_API
+    const auto & obs = *observation;
+#else
+    const auto & obs = observation;
+#endif
+#ifdef PB_NAV2_LYRICAL_API
+    const sensor_msgs::msg::PointCloud2 & cloud = obs.cloud_;
+#else
     const sensor_msgs::msg::PointCloud2 & cloud = *(obs.cloud_);
+#endif
 
     double sq_obstacle_max_range = obs.obstacle_max_range_ * obs.obstacle_max_range_;
     double sq_obstacle_min_range = obs.obstacle_min_range_ * obs.obstacle_min_range_;
@@ -219,7 +232,12 @@ void IntensityVoxelLayer::raytraceFreespace(
 {
   auto clearing_endpoints = std::make_unique<sensor_msgs::msg::PointCloud2>();
 
-  if (clearing_observation.cloud_->height == 0 || clearing_observation.cloud_->width == 0) {
+#ifdef PB_NAV2_LYRICAL_API
+  const sensor_msgs::msg::PointCloud2 & cloud = clearing_observation.cloud_;
+#else
+  const sensor_msgs::msg::PointCloud2 & cloud = *(clearing_observation.cloud_);
+#endif
+  if (cloud.height == 0 || cloud.width == 0) {
     return;
   }
 
@@ -251,8 +269,8 @@ void IntensityVoxelLayer::raytraceFreespace(
   }
 
   clearing_endpoints->data.clear();
-  clearing_endpoints->width = clearing_observation.cloud_->width;
-  clearing_endpoints->height = clearing_observation.cloud_->height;
+  clearing_endpoints->width = cloud.width;
+  clearing_endpoints->height = cloud.height;
   clearing_endpoints->is_dense = true;
   clearing_endpoints->is_bigendian = false;
 
@@ -270,9 +288,9 @@ void IntensityVoxelLayer::raytraceFreespace(
   double map_end_y = origin_y_ + getSizeInMetersY();
   double map_end_z = origin_z_ + getSizeInMetersZ();
 
-  sensor_msgs::PointCloud2ConstIterator<float> iter_x(*(clearing_observation.cloud_), "x");
-  sensor_msgs::PointCloud2ConstIterator<float> iter_y(*(clearing_observation.cloud_), "y");
-  sensor_msgs::PointCloud2ConstIterator<float> iter_z(*(clearing_observation.cloud_), "z");
+  sensor_msgs::PointCloud2ConstIterator<float> iter_x(cloud, "x");
+  sensor_msgs::PointCloud2ConstIterator<float> iter_y(cloud, "y");
+  sensor_msgs::PointCloud2ConstIterator<float> iter_z(cloud, "z");
 
   for (; iter_x != iter_x.end(); ++iter_x, ++iter_y, ++iter_z) {
     double wpx = *iter_x;
@@ -350,7 +368,7 @@ void IntensityVoxelLayer::raytraceFreespace(
 
   if (publish_clearing_points) {
     clearing_endpoints->header.frame_id = global_frame_;
-    clearing_endpoints->header.stamp = clearing_observation.cloud_->header.stamp;
+    clearing_endpoints->header.stamp = cloud.header.stamp;
 
     clearing_endpoints_pub_->publish(std::move(clearing_endpoints));
   }

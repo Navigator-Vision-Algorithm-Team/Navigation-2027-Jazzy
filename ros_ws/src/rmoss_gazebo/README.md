@@ -30,24 +30,26 @@ rmoss_gazebo是RoboMaster OSS中的基础项目，为RoboMaster提供Gazebo仿�
 
 环境依赖
 
-* ROS2版本: `Humble`.
-* Gazebo仿真器版本（新版）: ` Fortress`.
+* ROS 2: Jazzy (Ubuntu 24.04) or Lyrical (Ubuntu 26.04).
+* Gazebo Sim: Harmonic on Jazzy or Ionic on Lyrical.
 * RMOSS项目依赖（需要源码编译）: [rmoss_interfaces](https://github.com/robomaster-oss/rmoss_interfaces) ,[rmoss_gz_resources](https://github.com/robomaster-oss/rmoss_gz_resources.git).
 
-> 经典Gazebo(数字版本) 与 新版Gazebo (字母版本，也叫Ignition，目前还在迁移过程中)  差别较大，该项目基于新版Gazebo，命名空间将会进行逐步调整。
+> 经典Gazebo与Gazebo Sim（原Ignition Gazebo）差别较大；本项目基于Gazebo Sim。
 
 环境配置
 
 ```bash
-# install gazebo dependencies
-sudo apt-get install ignition-fortress libignition-cmake2-dev ros-humble-ros-gz
+# Source the installed distribution: jazzy or lyrical.
+source /opt/ros/jazzy/setup.bash
+# Or use: source /opt/ros/lyrical/setup.bash
+sudo apt-get install ros-$ROS_DISTRO-ros-gz
 # cd ros2 workspaces src
-git clone https://github.com/robomaster-oss/rmoss_gazebo.git -b humble
-git clone https://github.com/robomaster-oss/rmoss_interfaces.git -b humble
-git clone https://github.com/robomaster-oss/rmoss_gz_resources.git -b humble --depth=1
+git clone https://github.com/robomaster-oss/rmoss_gazebo.git
+git clone https://github.com/robomaster-oss/rmoss_interfaces.git
+git clone https://github.com/robomaster-oss/rmoss_gz_resources.git --depth=1
 # cd ros2 workspaces
 cd ..
-rosdep install -y -r -q --from-paths src --ignore-src --rosdistro humble
+rosdep install -y -r -q --from-paths src --ignore-src --rosdistro $ROS_DISTRO
 colcon build
 ```
 
@@ -62,4 +64,3 @@ colcon build
 Maintainer : Zhenpeng Ge,  zhenpeng.ge@qq.com
 
 rmoss_gazebo is provided under Apache License 2.0.
-

@@ -4,6 +4,10 @@ project(pointcloud_to_laserscan)
 find_package(ament_cmake_auto REQUIRED)
 ament_auto_find_build_dependencies()
 
+if("$ENV{ROS_DISTRO}" STREQUAL "lyrical")
+  add_definitions(-DMESSAGE_FILTERS_USE_RCLCPP_QOS)
+endif()
+
 ament_auto_add_library(laserscan_to_pointcloud SHARED
   src/laserscan_to_pointcloud_node.cpp)
 

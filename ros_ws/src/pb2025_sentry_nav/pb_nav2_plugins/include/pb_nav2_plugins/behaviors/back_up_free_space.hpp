@@ -24,6 +24,7 @@
 #include "nav2_behaviors/plugins/drive_on_heading.hpp"
 #include "nav2_msgs/action/back_up.hpp"
 #include "nav2_msgs/srv/get_costmap.hpp"
+#include "pb_nav2_plugins/nav2_compat.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "visualization_msgs/msg/marker_array.hpp"
 
@@ -31,6 +32,13 @@ using BackUpAction = nav2_msgs::action::BackUp;
 
 namespace pb_nav2_behaviors
 {
+
+struct PlanarPose
+{
+  double x;
+  double y;
+  double theta;
+};
 
 /**
  * @class pb_nav2_behaviors::BackUpFreeSpace
@@ -78,16 +86,20 @@ protected:
    * @return A vector of points that are free and within the specified radius.
    */
   std::vector<geometry_msgs::msg::Point> gatherFreePoints(
-    const nav2_msgs::msg::Costmap & costmap, geometry_msgs::msg::Pose2D pose, float radius);
+    const nav2_msgs::msg::Costmap & costmap, PlanarPose pose, float radius);
 
   float findBestDirection(
-    const nav2_msgs::msg::Costmap & costmap, geometry_msgs::msg::Pose2D pose, float start_angle,
+    const nav2_msgs::msg::Costmap & costmap, PlanarPose pose, float start_angle,
     float end_angle, float radius, float angle_increment);
 
   void visualize(
-    geometry_msgs::msg::Pose2D pose, float radius, float first_safe_angle, float last_unsafe_angle);
+    PlanarPose pose, float radius, float first_safe_angle, float last_unsafe_angle);
 
+#ifdef PB_NAV2_LYRICAL_API
+  nav2::ServiceClient<nav2_msgs::srv::GetCostmap>::SharedPtr costmap_client_;
+#else
   rclcpp::Client<nav2_msgs::srv::GetCostmap>::SharedPtr costmap_client_;
+#endif
   std::shared_ptr<rclcpp_lifecycle::LifecyclePublisher<visualization_msgs::msg::MarkerArray>>
     marker_pub_;
   double twist_x_, twist_y_;

@@ -26,8 +26,7 @@ SMBU PolarBear Team robot description package for RoboMaster 2025.
 
 ### 2.1 Setup Environment
 
-- Ubuntu 22.04
-- ROS: [Humble](https://docs.ros.org/en/humble/Installation/Ubuntu-Install-Debs.html)
+- Ubuntu 24.04 with ROS 2 Jazzy, or Ubuntu 26.04 with ROS 2 Lyrical
 
 ### 2.2 Create Workspace
 

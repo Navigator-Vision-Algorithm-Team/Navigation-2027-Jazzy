@@ -15,6 +15,12 @@
 
 #include "pb_nav2_plugins/behaviors/back_up_free_space.hpp"
 
+#include "tf2/utils.hpp"
+
+#ifndef PB_NAV2_LYRICAL_API
+#include "geometry_msgs/msg/pose2_d.hpp"
+#endif
+
 namespace pb_nav2_behaviors
 {
 
@@ -25,18 +31,24 @@ void BackUpFreeSpace::onConfigure()
     throw std::runtime_error{"Failed to lock node"};
   }
 
-  nav2_util::declare_parameter_if_not_declared(node, "global_frame", rclcpp::ParameterValue("map"));
-  nav2_util::declare_parameter_if_not_declared(node, "max_radius", rclcpp::ParameterValue(1.0));
-  nav2_util::declare_parameter_if_not_declared(
+  pb_nav2_compat::declare_parameter_if_not_declared(
+    node, "global_frame", rclcpp::ParameterValue("map"));
+  pb_nav2_compat::declare_parameter_if_not_declared(node, "max_radius", rclcpp::ParameterValue(1.0));
+  pb_nav2_compat::declare_parameter_if_not_declared(
     node, "service_name", rclcpp::ParameterValue("local_costmap/get_costmap"));
-  nav2_util::declare_parameter_if_not_declared(node, "visualize", rclcpp::ParameterValue(false));
+  pb_nav2_compat::declare_parameter_if_not_declared(node, "visualize", rclcpp::ParameterValue(false));
 
   node->get_parameter("global_frame", global_frame_);
   node->get_parameter("max_radius", max_radius_);
   node->get_parameter("service_name", service_name_);
   node->get_parameter("visualize", visualize_);
 
+#ifdef PB_NAV2_LYRICAL_API
+  costmap_client_ =
+    std::make_shared<nav2::ServiceClient<nav2_msgs::srv::GetCostmap>>(service_name_, node);
+#else
   costmap_client_ = node->create_client<nav2_msgs::srv::GetCostmap>(service_name_);
+#endif
 
   if (visualize_) {
     marker_pub_ = node->template create_publisher<visualization_msgs::msg::MarkerArray>(
@@ -54,6 +66,25 @@ void BackUpFreeSpace::onCleanup()
 nav2_behaviors::ResultStatus BackUpFreeSpace::onRun(
   const std::shared_ptr<const BackUpAction::Goal> command)
 {
+#ifdef PB_NAV2_LYRICAL_API
+  auto request = std::make_shared<nav2_msgs::srv::GetCostmap::Request>();
+  auto response = std::make_shared<nav2_msgs::srv::GetCostmap::Response>();
+  bool costmap_received = false;
+  try {
+    costmap_received =
+      costmap_client_->invoke(request, response, std::chrono::seconds(10));
+  } catch (const std::runtime_error & error) {
+    RCLCPP_ERROR(logger_, "Failed to get the costmap: %s", error.what());
+    return nav2_behaviors::ResultStatus{
+      nav2_behaviors::Status::FAILED, BackUpAction::Result::UNKNOWN};
+  }
+  if (!costmap_received) {
+    RCLCPP_ERROR(logger_, "Failed to get the costmap service response.");
+    return nav2_behaviors::ResultStatus{
+      nav2_behaviors::Status::FAILED, BackUpAction::Result::UNKNOWN};
+  }
+  auto costmap = response->map;
+#else
   while (!costmap_client_->wait_for_service(std::chrono::seconds(1))) {
     if (!rclcpp::ok()) {
       RCLCPP_ERROR(logger_, "Interrupted while waiting for the service. Exiting.");
@@ -73,6 +104,7 @@ nav2_behaviors::ResultStatus BackUpFreeSpace::onRun(
 
   // get costmap
   auto costmap = result.get()->map;
+#endif
 
   if (!nav2_util::getCurrentPose(
         initial_pose_, *tf_, global_frame_, robot_base_frame_, transform_tolerance_)) {
@@ -82,7 +114,7 @@ nav2_behaviors::ResultStatus BackUpFreeSpace::onRun(
   }
 
   // get current pose
-  geometry_msgs::msg::Pose2D pose;
+  PlanarPose pose{};
   pose.x = initial_pose_.pose.position.x;
   pose.y = initial_pose_.pose.position.y;
   pose.theta = tf2::getYaw(initial_pose_.pose.orientation);
@@ -151,12 +183,16 @@ nav2_behaviors::ResultStatus BackUpFreeSpace::onCycleUpdate()
   cmd_vel->twist.linear.y = twist_y_;
   cmd_vel->twist.linear.x = twist_x_;
 
-  geometry_msgs::msg::Pose2D pose;
-  pose.x = current_pose.pose.position.x;
-  pose.y = current_pose.pose.position.y;
-  pose.theta = tf2::getYaw(current_pose.pose.orientation);
-
-  if (!isCollisionFree(distance, cmd_vel->twist, pose)) {
+#ifdef PB_NAV2_LYRICAL_API
+  const bool collision_free = isCollisionFree(distance, cmd_vel->twist, current_pose.pose);
+#else
+  geometry_msgs::msg::Pose2D planar_pose;
+  planar_pose.x = current_pose.pose.position.x;
+  planar_pose.y = current_pose.pose.position.y;
+  planar_pose.theta = tf2::getYaw(current_pose.pose.orientation);
+  const bool collision_free = isCollisionFree(distance, cmd_vel->twist, planar_pose);
+#endif
+  if (!collision_free) {
     stopRobot();
     RCLCPP_WARN(logger_, "Collision Ahead - Exiting DriveOnHeading");
     return nav2_behaviors::ResultStatus{
@@ -170,7 +206,7 @@ nav2_behaviors::ResultStatus BackUpFreeSpace::onCycleUpdate()
 }
 
 float BackUpFreeSpace::findBestDirection(
-  const nav2_msgs::msg::Costmap & costmap, geometry_msgs::msg::Pose2D pose, float start_angle,
+  const nav2_msgs::msg::Costmap & costmap, PlanarPose pose, float start_angle,
   float end_angle, float radius, float angle_increment)
 {
   float best_angle = start_angle;
@@ -244,7 +280,7 @@ float BackUpFreeSpace::findBestDirection(
 }
 
 std::vector<geometry_msgs::msg::Point> BackUpFreeSpace::gatherFreePoints(
-  const nav2_msgs::msg::Costmap & costmap, geometry_msgs::msg::Pose2D pose, float radius)
+  const nav2_msgs::msg::Costmap & costmap, PlanarPose pose, float radius)
 {
   std::vector<geometry_msgs::msg::Point> results;
   for (unsigned int i = 0; i < costmap.metadata.size_x; i++) {
@@ -264,7 +300,7 @@ std::vector<geometry_msgs::msg::Point> BackUpFreeSpace::gatherFreePoints(
 }
 
 void BackUpFreeSpace::visualize(
-  geometry_msgs::msg::Pose2D pose, float radius, float first_safe_angle, float last_unsafe_angle)
+  PlanarPose pose, float radius, float first_safe_angle, float last_unsafe_angle)
 {
   visualization_msgs::msg::MarkerArray markers;
 

@@ -10,32 +10,29 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 # find package
 find_package(ament_cmake REQUIRED)
-find_package(ignition-msgs8 REQUIRED)
-set(IGN_MSGS_VER 8)
-find_package(ignition-transport11 REQUIRED)
-set(IGN_TRANSPORT_VER 11)
-find_package(ignition-gazebo6 REQUIRED)
-set(IGN_GAZEBO_VER 6)
+find_package(gz_plugin_vendor REQUIRED)
+find_package(gz_sim_vendor REQUIRED)
+find_package(gz-sim REQUIRED)
 
 
 # for plugins MecanumDrive2
 add_library(MecanumDrive2 SHARED plugins/mecanum_drive2/MecanumDrive2.cc)
 
 target_link_libraries(MecanumDrive2
-  ignition-gazebo${IGN_GAZEBO_VER}::ignition-gazebo${IGN_GAZEBO_VER}
+  gz-sim::gz-sim
 )
 
 # for plugins ProjectileShooter
 add_library(ProjectileShooter SHARED plugins/projectile_shooter/ProjectileShooter.cc)
 
 target_link_libraries(ProjectileShooter
-  ignition-gazebo${IGN_GAZEBO_VER}::ignition-gazebo${IGN_GAZEBO_VER}
+  gz-sim::gz-sim
 )
 
 # for plugins LightBarController
 add_library(LightBarController SHARED plugins/light_bar_controller/LightBarController.cc)
 target_link_libraries(LightBarController
-  ignition-gazebo${IGN_GAZEBO_VER}::ignition-gazebo${IGN_GAZEBO_VER}
+  gz-sim::gz-sim
 )
 
 

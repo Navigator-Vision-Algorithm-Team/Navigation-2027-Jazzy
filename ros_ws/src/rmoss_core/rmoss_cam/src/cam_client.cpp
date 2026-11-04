@@ -18,7 +18,11 @@
 #include <memory>
 
 #include "rmoss_interfaces/srv/get_camera_info.hpp"
+#if __has_include("cv_bridge/cv_bridge.hpp")
+#include "cv_bridge/cv_bridge.hpp"
+#else
 #include "cv_bridge/cv_bridge.h"
+#endif
 
 using namespace std::chrono_literals;
 
@@ -119,7 +123,7 @@ bool CamClient::get_camera_info(sensor_msgs::msg::CameraInfo & info)
   auto exec = std::make_shared<rclcpp::executors::SingleThreadedExecutor>();
   auto client = node_->create_client<rmoss_interfaces::srv::GetCameraInfo>(
     camera_name_ + "/get_camera_info",
-    rmw_qos_profile_services_default,
+    rclcpp::ServicesQoS(),
     callback_group);
   exec->add_callback_group(callback_group, node_->get_node_base_interface());
   while (!client->wait_for_service(std::chrono::seconds(1))) {

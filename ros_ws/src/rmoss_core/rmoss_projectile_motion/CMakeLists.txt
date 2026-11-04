@@ -12,6 +12,8 @@ endif()
 
 # find package
 find_package(ament_cmake REQUIRED)
+find_package(ament_cmake_target_dependencies REQUIRED)
+include(../../../cmake/ament_target_dependencies_compat.cmake)
 find_package(rclcpp REQUIRED)
 find_package(eigen3_cmake_module REQUIRED)
 find_package(Eigen3 REQUIRED)
@@ -30,7 +32,6 @@ add_library(${PROJECT_NAME} SHARED
 set(dependencies
   rclcpp
   Eigen3
-  eigen3_cmake_module
   geometry_msgs
 )
 ament_target_dependencies(${PROJECT_NAME} ${dependencies})

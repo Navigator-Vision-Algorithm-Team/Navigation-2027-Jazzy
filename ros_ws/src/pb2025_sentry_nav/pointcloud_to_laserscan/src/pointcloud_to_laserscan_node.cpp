@@ -50,7 +50,7 @@
 
 #include "sensor_msgs/point_cloud2_iterator.hpp"
 #include "tf2_sensor_msgs/tf2_sensor_msgs.hpp"
-#include "tf2_ros/create_timer_ros.h"
+#include "tf2_ros/create_timer_ros.hpp"
 
 namespace pointcloud_to_laserscan
 {
@@ -122,7 +122,11 @@ void PointCloudToLaserScanNode::subscriptionListenerThreadLoop()
           "Got a subscriber to laserscan, starting pointcloud subscriber");
         rclcpp::SensorDataQoS qos;
         qos.keep_last(input_queue_size_);
+#ifdef MESSAGE_FILTERS_USE_RCLCPP_QOS
+        sub_.subscribe(this, "cloud_in", qos);
+#else
         sub_.subscribe(this, "cloud_in", qos.get_rmw_qos_profile());
+#endif
       }
     } else if (sub_.getSubscriber()) {
       RCLCPP_INFO(

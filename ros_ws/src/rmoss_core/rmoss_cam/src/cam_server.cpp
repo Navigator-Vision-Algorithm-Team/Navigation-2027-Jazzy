@@ -20,7 +20,11 @@
 #include <chrono>
 #include <utility>
 
+#if __has_include("cv_bridge/cv_bridge.hpp")
+#include "cv_bridge/cv_bridge.hpp"
+#else
 #include "cv_bridge/cv_bridge.h"
+#endif
 #include "sensor_msgs/msg/image.hpp"
 
 using namespace std::chrono_literals;

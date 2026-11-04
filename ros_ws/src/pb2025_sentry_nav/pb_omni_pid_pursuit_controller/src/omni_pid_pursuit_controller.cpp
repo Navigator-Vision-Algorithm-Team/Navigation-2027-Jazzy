@@ -16,9 +16,13 @@
 
 #include "nav2_core/controller_exceptions.hpp"
 #include "nav2_util/geometry_utils.hpp"
+#if __has_include("nav2_ros_common/node_utils.hpp")
+#include "nav2_ros_common/node_utils.hpp"
+using nav2::declare_parameter_if_not_declared;
+#else
 #include "nav2_util/node_utils.hpp"
-
 using nav2_util::declare_parameter_if_not_declared;
+#endif
 using nav2_util::geometry_utils::euclidean_distance;
 using std::abs;
 using std::hypot;
@@ -31,8 +35,9 @@ namespace pb_omni_pid_pursuit_controller
 {
 
 void OmniPidPursuitController::configure(
-  const rclcpp_lifecycle::LifecycleNode::WeakPtr & parent, std::string name,
-  std::shared_ptr<tf2_ros::Buffer> tf, std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_ros)
+  const ControllerLifecycleNode::WeakPtr & parent, std::string name,
+  ControllerTransformBuffer::SharedPtr tf,
+  std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_ros)
 {
   auto node = parent.lock();
   node_ = parent;
@@ -227,15 +232,29 @@ void OmniPidPursuitController::deactivate()
 
 geometry_msgs::msg::TwistStamped OmniPidPursuitController::computeVelocityCommands(
   const geometry_msgs::msg::PoseStamped & pose, const geometry_msgs::msg::Twist & velocity,
+#ifdef PB_NAV2_LYRICAL_CONTROLLER_API
+  nav2_core::GoalChecker * /*goal_checker*/,
+  const nav_msgs::msg::Path & transformed_global_plan,
+  const geometry_msgs::msg::PoseStamped & /*global_goal*/)
+#else
   nav2_core::GoalChecker * /*goal_checker*/)
+#endif
 {
   std::lock_guard<std::mutex> lock_reinit(mutex_);
 
   nav2_costmap_2d::Costmap2D * costmap = costmap_ros_->getCostmap();
   std::unique_lock<nav2_costmap_2d::Costmap2D::mutex_t> lock(*(costmap->getMutex()));
 
-  // Transform path to robot base frame
+  // Lyrical's controller server supplies an already transformed and pruned path.
+#ifdef PB_NAV2_LYRICAL_CONTROLLER_API
+  if (transformed_global_plan.poses.empty()) {
+    throw nav2_core::ControllerException("Received plan with zero length");
+  }
+  auto transformed_plan = transformed_global_plan;
+  local_path_pub_->publish(transformed_plan);
+#else
   auto transformed_plan = transformGlobalPlan(pose);
+#endif
 
   // Find look ahead distance and point on path and publish
   double lookahead_dist = getLookAheadDistance(velocity);
@@ -274,7 +293,14 @@ geometry_msgs::msg::TwistStamped OmniPidPursuitController::computeVelocityComman
   return cmd_vel;
 }
 
+#ifdef PB_NAV2_LYRICAL_CONTROLLER_API
+void OmniPidPursuitController::newPathReceived(const nav_msgs::msg::Path & path)
+{
+  global_plan_ = path;
+}
+#else
 void OmniPidPursuitController::setPlan(const nav_msgs::msg::Path & path) { global_plan_ = path; }
+#endif
 
 void OmniPidPursuitController::setSpeedLimit(
   const double & /*speed_limit*/, const bool & /*percentage*/)

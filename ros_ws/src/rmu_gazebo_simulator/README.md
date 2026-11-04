@@ -20,9 +20,7 @@ rmu_gazebo_simulator 是基于 Gazebo (Ignition 字母版本) 的仿真环境，
 
 ### 1.1 环境配置
 
-- Ubuntu 22.04
-- ROS: [Humble](https://docs.ros.org/en/humble/Installation/Ubuntu-Install-Debs.html)
-- Ignition: [Fortress](https://gazebosim.org/docs/fortress/install_ubuntu/)
+- Ubuntu 24.04 with ROS 2 Jazzy and Gazebo Harmonic, or Ubuntu 26.04 with ROS 2 Lyrical and Gazebo Ionic
 
 ```sh
 cd ~/ros_ws/src
@@ -91,6 +89,8 @@ colcon build --symlink-install
     ```sh
     python3 src/rmu_gazebo_simulator/scripts/player_web/main_no_vision.py
     ```
+
+    带视觉接口的 `main_vision.py` 需要另行提供 `vision_interfaces` 包。
 
   - 裁判系统端
 

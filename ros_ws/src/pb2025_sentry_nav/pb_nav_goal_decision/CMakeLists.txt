@@ -6,9 +6,8 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 find_package(ament_cmake REQUIRED)
-# 本发行版(lyrical)的 ament_cmake 不会自动引入 ament_target_dependencies，
-# 需显式 find 这个拆出来的包（标准 ROS 发行版通常不需要）。
 find_package(ament_cmake_target_dependencies REQUIRED)
+include(../../../cmake/ament_target_dependencies_compat.cmake)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(rclcpp_components REQUIRED)

@@ -12,6 +12,8 @@ endif()
 
 # Find package
 find_package(ament_cmake REQUIRED)
+find_package(ament_cmake_target_dependencies REQUIRED)
+include(../../../cmake/ament_target_dependencies_compat.cmake)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_components REQUIRED)
 find_package(rmoss_interfaces REQUIRED)

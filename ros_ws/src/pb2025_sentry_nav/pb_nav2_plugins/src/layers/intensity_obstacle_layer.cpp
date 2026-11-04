@@ -16,6 +16,7 @@
 #include "pb_nav2_plugins/layers/intensity_obstacle_layer.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -178,14 +179,23 @@ void IntensityObstacleLayer::onInitialize()
       source.c_str(), topic.c_str(), global_frame_.c_str(), expected_update_rate,
       observation_keep_time);
 
+#ifdef PB_NAV2_LYRICAL_API
+    auto custom_qos_profile = rclcpp::QoS(rclcpp::KeepLast(50)).best_effort();
+#else
     rmw_qos_profile_t custom_qos_profile = rmw_qos_profile_sensor_data;
     custom_qos_profile.depth = 50;
+#endif
 
     // create a callback for the topic
     if (data_type == "LaserScan") {
+#ifdef PB_NAV2_LYRICAL_API
+      auto sub = std::make_shared<message_filters::Subscriber<sensor_msgs::msg::LaserScan>>(
+        node, topic, custom_qos_profile, sub_opt);
+#else
       auto sub = std::make_shared<
         message_filters::Subscriber<sensor_msgs::msg::LaserScan, rclcpp_lifecycle::LifecycleNode>>(
         node, topic, custom_qos_profile, sub_opt);
+#endif
       sub->unsubscribe();
 
       auto filter = std::make_shared<tf2_ros::MessageFilter<sensor_msgs::msg::LaserScan>>(
@@ -209,9 +219,14 @@ void IntensityObstacleLayer::onInitialize()
       observation_notifiers_.back()->setTolerance(rclcpp::Duration::from_seconds(0.05));
 
     } else {
+#ifdef PB_NAV2_LYRICAL_API
+      auto sub = std::make_shared<message_filters::Subscriber<sensor_msgs::msg::PointCloud2>>(
+        node, topic, custom_qos_profile, sub_opt);
+#else
       auto sub = std::make_shared<message_filters::Subscriber<
         sensor_msgs::msg::PointCloud2, rclcpp_lifecycle::LifecycleNode>>(
         node, topic, custom_qos_profile, sub_opt);
+#endif
       sub->unsubscribe();
 
       if (inf_is_valid) {
@@ -374,7 +389,7 @@ void IntensityObstacleLayer::updateBounds(
   useExtraBounds(min_x, min_y, max_x, max_y);
 
   bool current = true;
-  std::vector<Observation> observations, clearing_observations;
+  ObservationList observations, clearing_observations;
 
   // get the marking observations
   current = current && getMarkingObservations(observations);
@@ -387,12 +402,25 @@ void IntensityObstacleLayer::updateBounds(
 
   // raytrace freespace
   for (const auto & clearing_observation : clearing_observations) {
+#ifdef PB_NAV2_LYRICAL_API
+    raytraceFreespace(*clearing_observation, min_x, min_y, max_x, max_y);
+#else
     raytraceFreespace(clearing_observation, min_x, min_y, max_x, max_y);
+#endif
   }
 
   // place the new obstacles into a priority queue... each with a priority of zero to begin with
-  for (const auto & obs : observations) {
+  for (const auto & observation : observations) {
+#ifdef PB_NAV2_LYRICAL_API
+    const auto & obs = *observation;
+#else
+    const auto & obs = observation;
+#endif
+#ifdef PB_NAV2_LYRICAL_API
+    const sensor_msgs::msg::PointCloud2 & cloud = obs.cloud_;
+#else
     const sensor_msgs::msg::PointCloud2 & cloud = *(obs.cloud_);
+#endif
 
     double sq_obstacle_max_range = obs.obstacle_max_range_ * obs.obstacle_max_range_;
     double sq_obstacle_min_range = obs.obstacle_min_range_ * obs.obstacle_min_range_;
@@ -486,13 +514,14 @@ void IntensityObstacleLayer::updateCosts(
 }
 
 void IntensityObstacleLayer::addStaticObservation(
-  nav2_costmap_2d::Observation & obs, bool marking, bool clearing)
+  const nav2_costmap_2d::Observation & obs, bool marking, bool clearing)
 {
+  auto observation = std::make_shared<const nav2_costmap_2d::Observation>(obs);
   if (marking) {
-    static_marking_observations_.push_back(obs);
+    static_marking_observations_.push_back(observation);
   }
   if (clearing) {
-    static_clearing_observations_.push_back(obs);
+    static_clearing_observations_.push_back(observation);
   }
 }
 
@@ -507,7 +536,7 @@ void IntensityObstacleLayer::clearStaticObservations(bool marking, bool clearing
 }
 
 bool IntensityObstacleLayer::getMarkingObservations(
-  std::vector<Observation> & marking_observations) const
+  ObservationList & marking_observations) const
 {
   bool current = true;
   // get the marking observations
@@ -517,14 +546,20 @@ bool IntensityObstacleLayer::getMarkingObservations(
     current = marking_buffers_[i]->isCurrent() && current;
     marking_buffers_[i]->unlock();
   }
+#ifdef PB_NAV2_LYRICAL_API
   marking_observations.insert(
     marking_observations.end(), static_marking_observations_.begin(),
     static_marking_observations_.end());
+#else
+  for (const auto & observation : static_marking_observations_) {
+    marking_observations.push_back(*observation);
+  }
+#endif
   return current;
 }
 
 bool IntensityObstacleLayer::getClearingObservations(
-  std::vector<Observation> & clearing_observations) const
+  ObservationList & clearing_observations) const
 {
   bool current = true;
   // get the clearing observations
@@ -534,9 +569,15 @@ bool IntensityObstacleLayer::getClearingObservations(
     current = clearing_buffers_[i]->isCurrent() && current;
     clearing_buffers_[i]->unlock();
   }
+#ifdef PB_NAV2_LYRICAL_API
   clearing_observations.insert(
     clearing_observations.end(), static_clearing_observations_.begin(),
     static_clearing_observations_.end());
+#else
+  for (const auto & observation : static_clearing_observations_) {
+    clearing_observations.push_back(*observation);
+  }
+#endif
   return current;
 }
 
@@ -546,7 +587,11 @@ void IntensityObstacleLayer::raytraceFreespace(
 {
   double ox = clearing_observation.origin_.x;
   double oy = clearing_observation.origin_.y;
+#ifdef PB_NAV2_LYRICAL_API
+  const sensor_msgs::msg::PointCloud2 & cloud = clearing_observation.cloud_;
+#else
   const sensor_msgs::msg::PointCloud2 & cloud = *(clearing_observation.cloud_);
+#endif
 
   // get the map coordinates of the origin of the sensor
   unsigned int x0, y0;
@@ -614,9 +659,37 @@ void IntensityObstacleLayer::raytraceFreespace(
 
     unsigned int cell_raytrace_max_range = cellDistance(clearing_observation.raytrace_max_range_);
     unsigned int cell_raytrace_min_range = cellDistance(clearing_observation.raytrace_min_range_);
-    MarkCell marker(costmap_, FREE_SPACE);
-    // and finally... we can execute our trace to clear obstacles along that line
-    raytraceLine(marker, x0, y0, x1, y1, cell_raytrace_max_range, cell_raytrace_min_range);
+    int x = static_cast<int>(x0);
+    int y = static_cast<int>(y0);
+    const int end_x = static_cast<int>(x1);
+    const int end_y = static_cast<int>(y1);
+    const int delta_x = std::abs(end_x - x);
+    const int delta_y = std::abs(end_y - y);
+    const int step_x = x < end_x ? 1 : -1;
+    const int step_y = y < end_y ? 1 : -1;
+    int error = delta_x - delta_y;
+    unsigned int distance = 0;
+    while (true) {
+      if (distance >= cell_raytrace_min_range && distance <= cell_raytrace_max_range) {
+        costmap_[getIndex(static_cast<unsigned int>(x), static_cast<unsigned int>(y))] = FREE_SPACE;
+      }
+      if (x == end_x && y == end_y) {
+        break;
+      }
+      const int doubled_error = 2 * error;
+      if (doubled_error > -delta_y) {
+        error -= delta_y;
+        x += step_x;
+      }
+      if (doubled_error < delta_x) {
+        error += delta_x;
+        y += step_y;
+      }
+      ++distance;
+      if (distance > cell_raytrace_max_range) {
+        break;
+      }
+    }
 
     updateRaytraceBounds(
       ox, oy, wx, wy, clearing_observation.raytrace_max_range_,

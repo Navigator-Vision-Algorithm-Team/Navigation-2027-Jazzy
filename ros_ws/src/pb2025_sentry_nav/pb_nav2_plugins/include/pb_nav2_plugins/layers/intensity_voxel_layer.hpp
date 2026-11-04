@@ -19,7 +19,11 @@
 #include <vector>
 
 #include "laser_geometry/laser_geometry.hpp"
+#if __has_include("message_filters/subscriber.hpp")
+#include "message_filters/subscriber.hpp"
+#else
 #include "message_filters/subscriber.h"
+#endif
 #include "nav2_costmap_2d/layer.hpp"
 #include "nav2_costmap_2d/layered_costmap.hpp"
 #include "nav2_costmap_2d/observation_buffer.hpp"

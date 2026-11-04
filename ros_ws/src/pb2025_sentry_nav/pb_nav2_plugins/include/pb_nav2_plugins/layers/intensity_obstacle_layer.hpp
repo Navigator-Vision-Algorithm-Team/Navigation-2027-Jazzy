@@ -17,6 +17,7 @@
 #define PB_NAV2_PLUGINS__LAYERS__INTENSITY_OBSTACLE_LAYER_HPP_
 
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -24,20 +25,32 @@
 #include "rclcpp/rclcpp.hpp"
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wreorder"
-#include "tf2_ros/message_filter.h"
+#include "tf2_ros/message_filter.hpp"
 #pragma GCC diagnostic pop
+#if __has_include("message_filters/subscriber.hpp")
+#include "message_filters/subscriber.hpp"
+#else
 #include "message_filters/subscriber.h"
+#endif
 #include "nav2_costmap_2d/costmap_layer.hpp"
 #include "nav2_costmap_2d/footprint.hpp"
 #include "nav2_costmap_2d/layered_costmap.hpp"
 #include "nav2_costmap_2d/observation_buffer.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
+#include "pb_nav2_plugins/nav2_compat.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "sensor_msgs/msg/point_cloud.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
 
 namespace pb_nav2_costmap_2d
 {
+
+#ifdef PB_NAV2_LYRICAL_API
+using ObservationList =
+  std::vector<std::shared_ptr<const nav2_costmap_2d::Observation>>;
+#else
+using ObservationList = std::vector<nav2_costmap_2d::Observation>;
+#endif
 
 /**
  * @class IntensityObstacleLayer
@@ -146,7 +159,7 @@ public:
     const std::shared_ptr<nav2_costmap_2d::ObservationBuffer> & buffer);
 
   // for testing purposes
-  void addStaticObservation(nav2_costmap_2d::Observation & obs, bool marking, bool clearing);
+  void addStaticObservation(const nav2_costmap_2d::Observation & obs, bool marking, bool clearing);
   void clearStaticObservations(bool marking, bool clearing);
 
 protected:
@@ -156,7 +169,7 @@ protected:
    * @return True if all the observation buffers are current, false otherwise
    */
   bool getMarkingObservations(
-    std::vector<nav2_costmap_2d::Observation> & marking_observations) const;
+    ObservationList & marking_observations) const;
 
   /**
    * @brief  Get the observations used to clear space
@@ -164,7 +177,22 @@ protected:
    * @return True if all the observation buffers are current, false otherwise
    */
   bool getClearingObservations(
-    std::vector<nav2_costmap_2d::Observation> & clearing_observations) const;
+    ObservationList & clearing_observations) const;
+
+  void declareParameter(
+    const std::string & parameter_name, const rclcpp::ParameterValue & default_value)
+  {
+#ifdef PB_NAV2_LYRICAL_API
+    auto node = node_.lock();
+    if (!node) {
+      throw std::runtime_error{"Failed to lock node"};
+    }
+    pb_nav2_compat::declare_parameter_if_not_declared(
+      node, getFullName(parameter_name), default_value);
+#else
+    nav2_costmap_2d::CostmapLayer::declareParameter(parameter_name, default_value);
+#endif
+  }
 
   /**
    * @brief  Clear freespace based on one observation
@@ -203,8 +231,12 @@ protected:
   /// @brief Used to project laser scans into point clouds
   laser_geometry::LaserProjection projector_;
   /// @brief Used for the observation message filters
+#ifdef PB_NAV2_LYRICAL_API
+  std::vector<std::shared_ptr<message_filters::SubscriberBase>> observation_subscribers_;
+#else
   std::vector<std::shared_ptr<message_filters::SubscriberBase<rclcpp_lifecycle::LifecycleNode>>>
     observation_subscribers_;
+#endif
   /// @brief Used to make sure that transforms are available for each sensor
   std::vector<std::shared_ptr<tf2_ros::MessageFilterBase>> observation_notifiers_;
   /// @brief Used to store observations from various sensors
@@ -218,8 +250,8 @@ protected:
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr dyn_params_handler_;
 
   // Used only for testing purposes
-  std::vector<nav2_costmap_2d::Observation> static_clearing_observations_;
-  std::vector<nav2_costmap_2d::Observation> static_marking_observations_;
+  std::vector<std::shared_ptr<const nav2_costmap_2d::Observation>> static_clearing_observations_;
+  std::vector<std::shared_ptr<const nav2_costmap_2d::Observation>> static_marking_observations_;
 
   bool rolling_window_;
   bool was_reset_;

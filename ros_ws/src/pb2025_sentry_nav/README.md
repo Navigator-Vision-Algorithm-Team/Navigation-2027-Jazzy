@@ -63,8 +63,7 @@ https://github.com/user-attachments/assets/ae4c19a0-4c73-46a0-95bd-909734da2a42
 
 ### 2.1 Setup Environment
 
-- Ubuntu 22.04
-- ROS: [Humble](https://docs.ros.org/en/humble/Installation/Ubuntu-Install-Debs.html)
+- Ubuntu 24.04 with ROS 2 Jazzy, or Ubuntu 26.04 with ROS 2 Lyrical
 - 配套仿真包（Option）：[rmu_gazebo_simulator](https://github.com/SMBU-PolarBear-Robotics-Team/rmu_gazebo_simulator)
 - Install [small_icp](https://github.com/koide3/small_gicp):
 

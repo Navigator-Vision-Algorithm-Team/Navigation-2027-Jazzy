@@ -57,8 +57,13 @@ FakeVelTransform::FakeVelTransform(const rclcpp::NodeOptions & options)
     input_cmd_vel_topic_, 10,
     std::bind(&FakeVelTransform::cmdVelCallback, this, std::placeholders::_1));
 
+#ifdef MESSAGE_FILTERS_USE_RCLCPP_QOS
+  odom_sub_filter_.subscribe(this, odom_topic_, rclcpp::QoS(10));
+  local_plan_sub_filter_.subscribe(this, local_plan_topic_, rclcpp::QoS(10));
+#else
   odom_sub_filter_.subscribe(this, odom_topic_);
   local_plan_sub_filter_.subscribe(this, local_plan_topic_);
+#endif
   odom_sub_filter_.registerCallback(
     std::bind(&FakeVelTransform::odometryCallback, this, std::placeholders::_1));
   local_plan_sub_filter_.registerCallback(

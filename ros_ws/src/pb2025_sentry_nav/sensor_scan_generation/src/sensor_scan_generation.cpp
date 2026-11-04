@@ -49,8 +49,14 @@ SensorScanGenerationNode::SensorScanGenerationNode(const rclcpp::NodeOptions & o
     RMW_QOS_LIVELINESS_LEASE_DURATION_DEFAULT,
     false};
 
+#ifdef MESSAGE_FILTERS_USE_RCLCPP_QOS
+  const rclcpp::QoS qos(rclcpp::QoSInitialization::from_rmw(qos_profile), qos_profile);
+  odometry_sub_.subscribe(this, "lidar_odometry", qos);
+  laser_cloud_sub_.subscribe(this, "registered_scan", qos);
+#else
   odometry_sub_.subscribe(this, "lidar_odometry", qos_profile);
   laser_cloud_sub_.subscribe(this, "registered_scan", qos_profile);
+#endif
 
   sync_ = std::make_unique<message_filters::Synchronizer<SyncPolicy>>(
     SyncPolicy(100), odometry_sub_, laser_cloud_sub_);

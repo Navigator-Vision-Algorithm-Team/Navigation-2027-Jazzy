@@ -8,6 +8,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 ## By adding -Wall and -Werror, the compiler does not ignore warnings anymore,
 ## enforcing cleaner code.
 add_definitions(-Wall -Werror)
+if("$ENV{ROS_DISTRO}" STREQUAL "lyrical")
+  add_definitions(-DMESSAGE_FILTERS_USE_RCLCPP_QOS)
+endif()
 
 ## Export compile commands for clangd
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)

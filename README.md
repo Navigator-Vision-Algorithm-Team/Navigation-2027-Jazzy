@@ -1,6 +1,6 @@
 # Navigation-2027-Jazzy
 
-2027 导航代码，当前部署环境为 Ubuntu 24.04 + ROS2 Jazzy。
+2027 导航代码，支持 Ubuntu 24.04 + ROS 2 Jazzy 和 Ubuntu 26.04 + ROS 2 Lyrical。
 
 当前整理版保留远端目标决策与 Gazebo 功能，并合入本地 MID360S、重定位、速度变换和控制器更新。首次使用需要重新编译；编译、地图准备和可选功能说明见 [部署说明](docs/DEPLOYMENT.md)。
 
@@ -10,7 +10,7 @@
 
 当前新机是 Ubuntu 24.04 + ROS2 Jazzy，正式目录为 `/home/ubuntu/Navigation-2027`。
 
-- 已完成 Jazzy 兼容修改，相关 17 个包编译通过；Nav2 主要节点完成过配置检查。
+- `ros_ws` 的 29 个包已在 Ubuntu 24.04 + ROS 2 Jazzy 和 Ubuntu 26.04 + ROS 2 Lyrical 下分别通过全量 `colcon build`；Gazebo 仿真运行和整车集成尚未验证。
 - MID-360S 已接通，点云约 20 Hz、IMU 约 200 Hz；Point-LIO 里程计和配准点云约 20 Hz，已完成桌面短距离移动测试。
 - 已保存 `room_20261022.pcd`（64240 点），small_gicp 能加载地图并完成初始化，但存在间歇未收敛，稳定性检查暂缓。
 - 尚未完成新通信接入、雷达最终安装、整车 TF、配套二维地图和完整 Nav2 实车闭环。当前还不能直接作为已验收的自动导航系统使用。

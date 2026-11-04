@@ -34,12 +34,12 @@ def generate_launch_description():
 
     # Set Gazebo plugin and resource path
     append_enviroment_worlds = AppendEnvironmentVariable(
-        name="GAZEBO_PLUGIN_PATH",
+        name="GZ_SIM_RESOURCE_PATH",
         value=os.path.join(pkg_simulator, "resource", "worlds"),
     )
 
     append_enviroment_models = AppendEnvironmentVariable(
-        name="IGN_GAZEBO_RESOURCE_PATH",
+        name="GZ_SIM_RESOURCE_PATH",
         value=os.path.join(pkg_simulator, "resource", "models"),
     )
 
@@ -51,7 +51,6 @@ def generate_launch_description():
             )
         ),
         launch_arguments={
-            "gz_version": "6",
             "gz_args": [
                 world_sdf_path,
                 TextSubstitution(text=" --gui-config "),

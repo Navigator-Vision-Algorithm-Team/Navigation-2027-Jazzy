@@ -12,6 +12,8 @@
     <depend>geometry_msgs</depend>
     <depend>rmoss_interfaces</depend>
     <depend>ros_gz_bridge</depend>
+    <depend>gz_msgs_vendor</depend>
+    <depend>gz_transport_vendor</depend>
     <depend>rmoss_gz_resources</depend>
     <depend>rmoss_gz_plugins</depend>
 
@@ -21,4 +23,3 @@
         <build_type>ament_cmake</build_type>
     </export>
 </package>
-

@@ -10,6 +10,8 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 # ros package
 find_package(ament_cmake REQUIRED)
+find_package(ament_cmake_target_dependencies REQUIRED)
+include(../../../cmake/ament_target_dependencies_compat.cmake)
 find_package(ament_index_cpp REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_components REQUIRED)
@@ -21,14 +23,10 @@ find_package(rmoss_interfaces REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(ros_gz_bridge REQUIRED)
 
-# ignition package
-find_package(ignition-transport11 REQUIRED)
-set(IGN_TRANSPORT_VER ${ignition-transport11_VERSION_MAJOR})
-
-find_package(ignition-msgs8 REQUIRED)
-set(IGN_MSGS_VER ${ignition-msgs8_VERSION_MAJOR})
-
-message(STATUS "Compiling against Ignition Fortress")
+find_package(gz_msgs_vendor REQUIRED)
+find_package(gz_transport_vendor REQUIRED)
+find_package(gz-msgs REQUIRED)
+find_package(gz-transport REQUIRED)
 
 
 # include
@@ -48,8 +46,8 @@ set(dependencies
 # pose_bridge nodes
 add_executable(pose_bridge  src/pose_bridge_node.cpp src/pose_bridge_main.cpp)
 target_link_libraries(pose_bridge
-    ignition-msgs${IGN_MSGS_VER}::core
-    ignition-transport${IGN_TRANSPORT_VER}::core
+    gz-msgs::gz-msgs
+    gz-transport::gz-transport
 )
 ament_target_dependencies(pose_bridge ${dependencies})
 ament_target_dependencies(pose_bridge ros_gz_bridge)
@@ -57,8 +55,8 @@ ament_target_dependencies(pose_bridge ros_gz_bridge)
 # rfid_bridge nodes
 add_executable(rfid_bridge  src/rfid_bridge_node.cpp src/rfid_bridge_main.cpp)
 target_link_libraries(rfid_bridge
-    ignition-msgs${IGN_MSGS_VER}::core
-    ignition-transport${IGN_TRANSPORT_VER}::core
+    gz-msgs::gz-msgs
+    gz-transport::gz-transport
 )
 ament_target_dependencies(rfid_bridge ${dependencies})
 ament_target_dependencies(rfid_bridge ros_gz_bridge)
@@ -92,6 +90,6 @@ endif()
 
 # ament_export_targets(${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_dependencies(${dependencies})
-ament_export_dependencies(ignition-msgs${IGN_MSGS_VER})
-ament_export_dependencies(ignition-transport${IGN_TRANSPORT_VER})
+ament_export_dependencies(gz_msgs_vendor)
+ament_export_dependencies(gz_transport_vendor)
 ament_package()

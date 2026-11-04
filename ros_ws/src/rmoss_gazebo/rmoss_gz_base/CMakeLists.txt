@@ -10,6 +10,8 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 # ros package
 find_package(ament_cmake REQUIRED)
+find_package(ament_cmake_target_dependencies REQUIRED)
+include(../../../cmake/ament_target_dependencies_compat.cmake)
 find_package(ament_index_cpp REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_components REQUIRED)
@@ -21,15 +23,13 @@ find_package(rmoss_interfaces REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(ros_gz_bridge REQUIRED)
 
-# ignition package
-# Fortress
-find_package(ignition-transport11 REQUIRED)
-set(IGN_TRANSPORT_VER ${ignition-transport11_VERSION_MAJOR})
-
-find_package(ignition-msgs8 REQUIRED)
-set(IGN_MSGS_VER ${ignition-msgs8_VERSION_MAJOR})
-
-message(STATUS "Compiling against Ignition Fortress")
+# Gazebo Sim dependencies
+find_package(gz_msgs_vendor REQUIRED)
+find_package(gz_transport_vendor REQUIRED)
+find_package(gz_math_vendor REQUIRED)
+find_package(gz-msgs REQUIRED)
+find_package(gz-transport REQUIRED)
+find_package(gz-math REQUIRED)
 
 
 # include
@@ -66,8 +66,9 @@ set(dependencies
 ament_target_dependencies(${PROJECT_NAME} ${dependencies})
 
 target_link_libraries(${PROJECT_NAME}
-    ignition-msgs${IGN_MSGS_VER}::core
-    ignition-transport${IGN_TRANSPORT_VER}::core
+    gz-msgs::gz-msgs
+    gz-transport::gz-transport
+    gz-math::gz-math
 )
 
 # nodes
@@ -113,6 +114,7 @@ endif()
 
 ament_export_targets(${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_dependencies(${dependencies})
-ament_export_dependencies(ignition-msgs${IGN_MSGS_VER})
-ament_export_dependencies(ignition-transport${IGN_TRANSPORT_VER})
+ament_export_dependencies(gz_msgs_vendor)
+ament_export_dependencies(gz_transport_vendor)
+ament_export_dependencies(gz_math_vendor)
 ament_package()

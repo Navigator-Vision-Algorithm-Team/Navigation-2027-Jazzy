@@ -7,7 +7,11 @@
 #include "ament_index_cpp/get_package_share_directory.hpp"
 #include "action_msgs/msg/goal_status.hpp"
 #include "rclcpp_components/register_node_macro.hpp"
+#if __has_include("tf2/LinearMath/Quaternion.hpp")
+#include "tf2/LinearMath/Quaternion.hpp"
+#else
 #include "tf2/LinearMath/Quaternion.h"
+#endif
 #include "yaml-cpp/yaml.h"
 
 namespace pb_nav_goal_decision
@@ -333,17 +337,22 @@ void GoalDecisionNode::sendGoal(const std::string & point_name)
               point_name.c_str(), goal.pose.header.frame_id.c_str());
 
   const std::string captured = point_name;
-  action_client_->async_send_goal(
-    goal,
+  rclcpp_action::Client<NavigateToPose>::SendGoalOptions options;
+  options.goal_response_callback =
     [this, captured](GoalHandle::SharedPtr goal_handle) {
       this->goalResponseCallback(goal_handle, captured);
-    },
-    [this, captured](GoalHandle::SharedPtr,
-                     const std::shared_ptr<const NavigateToPose::Feedback> /*feedback*/) {
-      (void)this;
+    };
+  options.feedback_callback =
+    [captured](GoalHandle::SharedPtr,
+               const std::shared_ptr<const NavigateToPose::Feedback> /*feedback*/) {
       (void)captured;
       // feedback (e.g. distance_remaining) could be logged here if desired
-    });
+    };
+  options.result_callback =
+    [this, captured](const GoalHandle::WrappedResult & result) {
+      this->resultCallback(result, captured);
+    };
+  action_client_->async_send_goal(goal, options);
 }
 
 void GoalDecisionNode::cancelCurrentGoal()
@@ -373,12 +382,6 @@ void GoalDecisionNode::goalResponseCallback(
   goal_start_time_valid_ = true;
   RCLCPP_INFO(get_logger(), "Goal '%s' accepted by server.", point_name.c_str());
 
-  const std::string captured = point_name;
-  auto result_future = goal_handle->get_result_async(
-    [this, captured](const GoalHandle::WrappedResult & result) {
-      this->resultCallback(result, captured);
-    });
-  (void)result_future;
 }
 
 void GoalDecisionNode::resultCallback(

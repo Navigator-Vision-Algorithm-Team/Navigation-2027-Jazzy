@@ -23,8 +23,22 @@
 #include "pb_omni_pid_pursuit_controller/pid.hpp"
 #include "visualization_msgs/msg/marker_array.hpp"
 
+#if __has_include("nav2_ros_common/lifecycle_node.hpp")
+#include "nav2_ros_common/lifecycle_node.hpp"
+#include "nav2_ros_common/tf2_factories.hpp"
+#define PB_NAV2_LYRICAL_CONTROLLER_API
+#endif
+
 namespace pb_omni_pid_pursuit_controller
 {
+
+#ifdef PB_NAV2_LYRICAL_CONTROLLER_API
+using ControllerLifecycleNode = nav2::LifecycleNode;
+using ControllerTransformBuffer = nav2::TransformBuffer;
+#else
+using ControllerLifecycleNode = rclcpp_lifecycle::LifecycleNode;
+using ControllerTransformBuffer = tf2_ros::Buffer;
+#endif
 
 /**
  * @class pb_omni_pid_pursuit_controller::OmniPidPursuitController
@@ -53,8 +67,8 @@ public:
    * @param costmap_ros Costmap2DROS object of environment
    */
   void configure(
-    const rclcpp_lifecycle::LifecycleNode::WeakPtr & parent, std::string name,
-    std::shared_ptr<tf2_ros::Buffer> tf,
+    const ControllerLifecycleNode::WeakPtr & parent, std::string name,
+    ControllerTransformBuffer::SharedPtr tf,
     std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_ros) override;
 
   /**
@@ -86,6 +100,14 @@ public:
    * in computing commands
    * @return          Best command
    */
+#ifdef PB_NAV2_LYRICAL_CONTROLLER_API
+  geometry_msgs::msg::TwistStamped computeVelocityCommands(
+    const geometry_msgs::msg::PoseStamped & pose, const geometry_msgs::msg::Twist & velocity,
+    nav2_core::GoalChecker * goal_checker, const nav_msgs::msg::Path & transformed_global_plan,
+    const geometry_msgs::msg::PoseStamped & global_goal) override;
+
+  void newPathReceived(const nav_msgs::msg::Path & path) override;
+#else
   geometry_msgs::msg::TwistStamped computeVelocityCommands(
     const geometry_msgs::msg::PoseStamped & pose, const geometry_msgs::msg::Twist & velocity,
     nav2_core::GoalChecker * goal_checker) override;
@@ -95,6 +117,7 @@ public:
    * @param path The global plan
    */
   void setPlan(const nav_msgs::msg::Path & path) override;
+#endif
 
   /**
    * @brief Limits the maximum linear speed of the robot.
@@ -256,8 +279,8 @@ private:
     double target_distance) const;
 
 private:
-  rclcpp_lifecycle::LifecycleNode::WeakPtr node_;
-  std::shared_ptr<tf2_ros::Buffer> tf_;
+  ControllerLifecycleNode::WeakPtr node_;
+  ControllerTransformBuffer::SharedPtr tf_;
   std::string plugin_name_;
   std::shared_ptr<nav2_costmap_2d::Costmap2DROS> costmap_ros_;
   nav2_costmap_2d::Costmap2D * costmap_;
