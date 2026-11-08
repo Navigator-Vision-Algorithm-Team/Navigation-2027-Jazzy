@@ -1,0 +1,234 @@
+建图、地图保存和导航验证
+适用：MIX-NUC / Ubuntu 24.04 / ROS 2 Jazzy
+正式导航目录：/home/ubuntu/Navigation-2027
+整理日期：2026-11-08
+
+用途：建立当前场地地图，保存二维地图和三维点云，再用保存的地图检查定位与导航。
+所有命令均在 Ubuntu 终端执行。逐节执行，报错先停下。
+本文提供操作流程，不代表已经执行保存或完成新地图定位验收。
+
+一、地图名到底在哪里改
+
+只需修改第三节中 MAP_NAME 开头那一行引号内的内容。
+例如把 room_20261108_a 改成 louxia_20261108，其他命令不用逐处改名。
+
+名称不带 .yaml、.pgm、.pcd 后缀，建议只用英文字母、数字和下划线。
+每次新建地图使用新名字，避免覆盖已有地图。
+后续命令中的 $MAP_NAME、$MAP_BASE 保持原样，由终端自动替换。
+
+本轮最终文件对应：
+  map/reality/room_20261108_a.yaml
+  map/reality/room_20261108_a.pgm
+  pcd/reality/room_20261108_a.pcd
+
+Point-LIO 的工作输出名 scans.pcd 不用手动改配置。
+第六节会把本轮 scans.pcd 正式命名为 $MAP_NAME.pcd，并移入地图目录。
+导航时 world、二维地图路径、PCD 路径也都引用同一个 $MAP_NAME。
+
+如需手动重命名已经保存的地图：YAML、PGM、PCD 的名称要对应；如果 PGM 改名，
+YAML 内的 image 字段也必须同步修改。按本文从保存时就设置名称，无需再手动修改 image。
+
+二、准备并启动自瞄通信、建图
+
+终端安排：
+  终端 1：自瞄通信，保持运行。
+  终端 2：建图及 RViz；保存二维地图之后才退出。
+  终端 3：地图名设置、地图保存、之后的地图导航。
+
+终端变量不跨终端共享。第三节到第七节的命令一直在同一个终端 3 执行。
+如果关闭了终端 3，重新执行第三节，并填写此前保存时的同一个地图名。
+只使用已有地图时：启动本节的自瞄通信，执行第三节，再直接执行第七节。
+
+启动前退出旧导航、旧建图和单独运行的雷达驱动，每套只运行一个实例。
+模型及 TF 发布器也只保留一套。以下按导航负责机器人模型的方式使用
+use_robot_state_pub:=True；若自瞄已发布同一套机器人模型，需使用 False。
+启动和静止检查期间保持底盘禁止运动；运动前确认自旋为 0，并使用现场已验证的低速设置。
+
+终端 1：启动当前自瞄通信。已经运行则跳过，更新程序后要先 Ctrl+C 退出旧进程。
+
+source /opt/ros/jazzy/setup.bash
+export ROS_DOMAIN_ID=0
+export ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
+cd /home/ubuntu/autoaim/RM_Vision_2027
+./build/tests/sentry_multithread_debug ./configs/sentry_example.yaml
+
+串口由自瞄程序管理。不要同时启动旧 rm_serial_driver、serial_node.py 或其他串口测试程序。
+当前约定：ROS 速度使用 X 前、Y 左；串口包使用正 vx 向前、正 vy 向右。
+通信封包处对 vy 取反一次。wz 的实际正转方向仍需单独验证。
+
+终端 2：启动建图和 RViz。
+
+source /opt/ros/jazzy/setup.bash
+source /home/ubuntu/Navigation-2027/ros_ws/install/setup.bash
+export ROS_DOMAIN_ID=0
+export ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
+
+ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
+  namespace:=red_standard_robot1 \
+  slam:=True \
+  use_sim_time:=False \
+  use_robot_state_pub:=True \
+  use_rviz:=True \
+  use_goal_decision:=False \
+  params_file:=/home/ubuntu/Navigation-2027/ros_ws/src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/nav2_params.yaml
+
+确认点云、地图持续更新，模型位置和朝向与实物相符，再按现场已验证的操控方式慢速覆盖场地。
+出现跳变、重影、定位漂移或通信断连时，先停下排查。
+准备保存时取消 Goal、停稳机器人，之后保持静止。
+
+当前 slam 启动文件会强制启用 PCD 保存，正常退出时写入并可能覆盖：
+  /home/ubuntu/Navigation-2027/ros_ws/src/pb2025_sentry_nav/point_lio/PCD/scans.pcd
+因此退出前必须完成第五节的旧文件检查。
+
+三、终端 3：设置本轮地图名和路径
+
+source /opt/ros/jazzy/setup.bash
+source /home/ubuntu/Navigation-2027/ros_ws/install/setup.bash
+export ROS_DOMAIN_ID=0
+export ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
+
+# 地图名只在下面这一行填写，不带文件后缀。
+MAP_NAME="room_20261108_a"
+
+BRINGUP=/home/ubuntu/Navigation-2027/ros_ws/src/pb2025_sentry_nav/pb2025_nav_bringup
+MAP_BASE="$BRINGUP/map/reality/$MAP_NAME"
+PCD_DIR="$BRINGUP/pcd/reality"
+PCD_SOURCE=/home/ubuntu/Navigation-2027/ros_ws/src/pb2025_sentry_nav/point_lio/PCD/scans.pcd
+
+四、终端 3：保存二维地图，建图此时继续运行
+
+先确认地图话题及保存服务存在：
+
+ros2 topic info /red_standard_robot1/map
+ros2 service type /red_standard_robot1/map_saver/save_map
+
+应看到地图类型 nav_msgs/msg/OccupancyGrid，至少一个发布者；
+保存服务类型应为 nav2_msgs/srv/SaveMap。
+如果不存在，先检查建图运行状态和 Domain，不要继续保存。
+
+下面直接写入最终地图目录；发现同名地图时只提示，不覆盖。
+
+if [ -e "$MAP_BASE.yaml" ] || [ -e "$MAP_BASE.pgm" ] || [ -e "$PCD_DIR/$MAP_NAME.pcd" ]; then
+  echo "同名地图已存在，请回第三节更换 MAP_NAME，并重新执行路径设置"
+else
+  ros2 service call \
+    /red_standard_robot1/map_saver/save_map \
+    nav2_msgs/srv/SaveMap \
+    "{map_topic: '/red_standard_robot1/map', map_url: '$MAP_BASE', image_format: 'pgm', map_mode: 'trinary', free_thresh: 0.25, occupied_thresh: 0.65}"
+fi
+
+必须看到 result=True，再检查这两个文件均存在且非空：
+
+ls -lh "$MAP_BASE.yaml" "$MAP_BASE.pgm"
+grep '^image:' "$MAP_BASE.yaml"
+
+YAML 的 image 应指向本轮同名 PGM。
+保存失败、返回 False 或文件缺失时，保持建图运行，先排查。
+
+五、终端 3：退出建图前，保留已有的旧 PCD
+
+旧 scans.pcd 若已存在，下面按其修改时间正式命名并移入 pcd/reality，保留其内容。
+这是旧地图，不与本轮二维地图混用；-n 避免覆盖已有同名文件。
+
+if [ -f "$PCD_SOURCE" ]; then
+  OLD_PCD="$PCD_DIR/pointlio_$(date -r "$PCD_SOURCE" +%Y%m%d_%H%M%S).pcd"
+  mv -n -- "$PCD_SOURCE" "$OLD_PCD"
+fi
+
+if [ -e "$PCD_SOURCE" ]; then
+  echo "旧 PCD 尚未移走，先不要退出建图；检查路径或同名冲突"
+else
+  echo "可以回终端 2 正常退出建图"
+fi
+
+只有出现“可以回终端 2 正常退出建图”时，才进入下一节。
+
+六、正常退出建图，并正式命名本轮 PCD
+
+回到终端 2，按一次 Ctrl+C，等待节点完全退出、命令提示符恢复。
+不要连续 Ctrl+C、kill -9 或断电；需要让 Point-LIO 写完点云。
+
+然后回到原来的终端 3，检查本轮新生成的文件：
+
+ls -lh --time-style=long-iso "$PCD_SOURCE"
+grep -a -m 1 '^POINTS ' "$PCD_SOURCE"
+
+修改时间应属于本次退出，文件非空，POINTS 应大于 0。
+第五节已移走旧工作输出，因此没有新文件时，不要拿其他旧 PCD 代替。
+确认本轮 PCD 有效后，执行正式命名：
+
+if [ ! -s "$PCD_SOURCE" ]; then
+  echo "本轮 PCD 未生成或为空，先不要继续"
+elif [ -e "$PCD_DIR/$MAP_NAME.pcd" ]; then
+  echo "目标 PCD 已存在，先不要覆盖；检查本轮地图名称"
+else
+  mv -n -- "$PCD_SOURCE" "$PCD_DIR/$MAP_NAME.pcd"
+fi
+
+ls -lh "$MAP_BASE.yaml" "$MAP_BASE.pgm" "$PCD_DIR/$MAP_NAME.pcd"
+
+这一步是移动并正式命名；完成后 scans.pcd 不再保留，点云内容位于最终地图目录。
+本轮 YAML、PGM、PCD 必须来自同一次建图；仅文件同名不能证明坐标已经对齐。
+
+七、原终端 3：用本轮地图启动定位与导航
+
+先确认终端 2 的建图已经完全退出，终端 1 自瞄通信继续运行。
+如果本终端关闭过，先重新执行第三节，把 MAP_NAME 填为实际保存的地图名。
+
+本文直接传入源目录中的地图绝对路径，不需要为了增加地图再次 colcon build。
+world 使用地图名；map、prior_pcd_file 分别明确指定实际 YAML 和 PCD 文件。
+
+if [ -s "$MAP_BASE.yaml" ] && [ -s "$MAP_BASE.pgm" ] && [ -s "$PCD_DIR/$MAP_NAME.pcd" ]; then
+  ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
+    namespace:=red_standard_robot1 \
+    world:="$MAP_NAME" \
+    map:="$MAP_BASE.yaml" \
+    prior_pcd_file:="$PCD_DIR/$MAP_NAME.pcd" \
+    slam:=False \
+    use_sim_time:=False \
+    use_robot_state_pub:=True \
+    use_rviz:=True \
+    use_goal_decision:=False \
+    params_file:="$BRINGUP/config/reality/nav2_params.yaml"
+else
+  echo "地图文件缺失或为空，检查 MAP_NAME 和保存结果，暂不启动导航"
+fi
+
+验证顺序：
+1. 先保持底盘禁止运动，检查二维地图加载、先验点云加载、定位结果及机器人方向。
+2. 观察墙面、点云、栅格地图是否叠合；不能只看模型外观或初始化成功日志。
+3. 确认持续定位稳定、没有明显跳变或重复模型/点云实例，再进行低速运动测试。
+4. 在近处空旷的可通行区域，通过 RViz 的 Nav2 Goal 设置目标。
+5. 确认车辆实际行走方向正确、接近目标后停稳，并显示任务成功。
+6. 在受控空旷区域测试取消 Goal，确认车辆停止。
+
+当前控制器配置不保证车身或云台一定对齐 Goal 箭头；位置到达和最终朝向需要分别检查。
+建图模式中 Goal 可用，不等于保存地图后的 small_gicp 持续定位已经通过。
+通过标准：地图叠合与持续定位正确、能完成近距离 Goal、能可靠停止，三项缺一不可。
+
+八、结束与问题记录
+
+先取消 Goal、确认车辆停稳，再在导航终端按 Ctrl+C；全部结束后再关闭自瞄通信。
+记录：日期____ 地图名____ 定位是否稳定____ Goal 结果____ 取消后是否停止____
+
+常见问题：
+- 保存服务不存在：检查建图进程、ROS_DOMAIN_ID 和节点状态。
+- result=False：先不退出建图，检查地图话题是否有有效数据。
+- 找不到新 PCD：检查是否正常退出、是否写盘完成，不混用旧点云。
+- |target|=0：检查实际 PCD 路径、文件有效性和加载日志，不反复发 Goal。
+- 先验点云与二维地图不重合：先检查坐标、外参和地图来源，不能仅靠改名解决。
+- 改了 MAP_NAME 后，还要重新执行第三节下面的 MAP_BASE 等路径设置。
+- 不同终端的变量不共享；使用已有地图时，也要在启动导航的终端设置地图名和路径。
+
+九、与旧流程的对应修改
+
+1. ROS 2 Humble 改为 Jazzy，每个新终端加载 /opt/ros/jazzy/setup.bash。
+2. /home/ubuntu/navigation_2025 改为正式目录 /home/ubuntu/Navigation-2027。
+3. 旧 rm_serial_driver 启动方式改为当前 sentry_multithread_debug 自瞄通信程序。
+4. 保存命令明确使用 /red_standard_robot1/map 和 map_saver/save_map。
+5. 原文多处“地图名”统一为第三节 MAP_NAME；其余命令通过变量引用。
+6. PCD 使用已核对的 scans.pcd 输出名；先保留旧图，再正常退出生成本轮点云。
+7. 新地图导航明确传入 YAML、PCD 绝对路径，省去地图资源编译步骤。
+
+命令依据：本项目当前 launch 参数、Point-LIO 保存逻辑及 Nav2 Jazzy 的 SaveMap 接口。
+https://github.com/ros-navigation/navigation2/blob/jazzy/nav2_map_server/src/map_saver/map_saver.cpp

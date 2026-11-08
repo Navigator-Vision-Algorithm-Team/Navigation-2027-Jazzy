@@ -64,10 +64,10 @@ point_lio:
       plane_thr: 0.1                                    # 0.05, the threshold for plane criteria, the smaller, the flatter a plane
       match_s: 81.0
       ivox_grid_resolution: 0.5
-      #gravity: [0.0, 0.0, -9.8]                         # gravity to be aligned
-      #gravity_init: [0.0, 0.0, -9.8]                    # preknown gravity in the first IMU body frame, use when imu_en is False or start from a non-stationary state
-      gravity:      [0.03434, 0.49486, -0.86940]
-      gravity_init: [0.03434, 0.49486, -0.86940]
+      # Gravity in the Point-LIO camera_init frame, in m/s^2; raw IMU acceleration remains in g.
+      gravity: [-0.181928, -4.491315, -8.719581]
+      # Initial IMU-frame gravity from a stationary measurement, in m/s^2.
+      gravity_init: [-0.181928, -4.491315, -8.719581]
 
       extrinsic_T: [ -0.011, -0.02329, 0.04412 ]
       extrinsic_R: [ 1.0, 0.0, 0.0,
@@ -143,7 +143,7 @@ fake_vel_transform:
     input_cmd_vel_topic: "cmd_vel_nav2_result"
     output_cmd_vel_topic: "cmd_vel"
     cmd_spin_topic: "cmd_spin"
-    init_spin_speed: 0.8
+    init_spin_speed: 0.0
 
 small_gicp_relocalization:
   ros__parameters:

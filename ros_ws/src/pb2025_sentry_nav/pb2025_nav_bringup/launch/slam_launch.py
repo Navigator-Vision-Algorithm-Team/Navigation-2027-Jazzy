@@ -37,7 +37,7 @@ def generate_launch_description():
     log_level = LaunchConfiguration("log_level")
 
     # Variables
-    lifecycle_nodes = ["map_saver"]
+    lifecycle_nodes = ["map_saver", "slam_toolbox"]
 
     # Create our own temporary YAML files that include substitutions
     param_substitutions = {"use_sim_time": use_sim_time}
@@ -130,7 +130,7 @@ def generate_launch_description():
         output="screen",
         respawn=use_respawn,
         respawn_delay=2.0,
-        parameters=[configured_params],
+        parameters=[configured_params, {"use_lifecycle_manager": True}],
         arguments=["--ros-args", "--log-level", log_level],
         remappings=[
             ("/map", "map"),
