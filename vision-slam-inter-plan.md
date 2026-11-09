@@ -907,6 +907,10 @@ ros2 topic echo /red_standard_robot1/vision/status --once
 
 ## 7. 导航侧任务
 
+> **实现状态（2026-11-09）**：N1 / N2 / N3 / N4 / N6 / N7 **已完成并编译通过**（N5 是离线流程，不需要代码）。
+> 实际代码与本节的差异只有一处，已在下文标注：
+> **N2 改为「每帧查一次 TF」**，而不是「启动时查一次就缓存」，原因见 N2。
+
 ### N1 — `terrain_analysis` 订阅视觉点云（出口 A/B）
 
 **文件**：`ros_ws/src/pb2025_sentry_nav/terrain_analysis/src/terrain_analysis.cpp`
@@ -951,27 +955,52 @@ pcl::VoxelGrid<pcl::PointXYZI> vision_voxel_;
 
 > `tf2/tf2_ros/tf2_geometry_msgs` **已在** `terrain_analysis/package.xml:20-22`，无需改依赖。
 
-### N2 — 一次性取静态外参
+### N2 — 取外参 `T_front_mid360 ← gimbal_yaw`（**实现改为每帧查**）
+
+**原计划**：启动时查一次就缓存。
+**实际实现**：每帧 `mergeVisionCloud()` 里查一次（`updateVisionTransform()`），失败则沿用上次缓存。
+
+**为什么改**：
+- 实车模型 `uic2025_sentry_robot.sdf.xmacro:20` 里 `front_mid360` 挂在 `gimbal_yaw` 下 → 这条边是静态的，缓存没问题；
+- 但另一份模型 `pb2025_sentry_robot.sdf.xmacro:25` 里它挂在 **`chassis`** 下 → 此时 `T_lidar←gimbal_yaw` 会随云台 yaw 关节变化，缓存会让视觉点整体转错；
+- TF 查询是微秒级，20 Hz 下开销可忽略，直接用最新值最安全。
 
 ```cpp
-// 构造末尾或首次收到点云时
-try {
-  auto tf_stamped = tf_buffer_->lookupTransform(
-    sensor_frame_, vision_frame_, tf2::TimePointZero, tf2::durationFromSec(2.0));
-  tf2::fromMsg(tf_stamped.transform, tf_lidar_from_vision_);
+bool TerrainAnalysisNode::updateVisionTransform()
+{
+  try {
+    const auto tf_stamped = tf_buffer_->lookupTransform(
+      sensor_frame_, vision_frame_, tf2::TimePointZero, tf2::durationFromSec(0.0));
+    tf2::Transform base;
+    tf2::fromMsg(tf_stamped.transform, base);
 
-  tf2::Matrix3x3 R_off;
-  R_off.setRPY(vision_yaw_offset_rpy_[0], vision_yaw_offset_rpy_[1], vision_yaw_offset_rpy_[2]);
-  tf2::Transform t_off(R_off, tf2::Vector3(
-    vision_yaw_offset_xyz_[0], vision_yaw_offset_xyz_[1], vision_yaw_offset_xyz_[2]));
-  tf_lidar_from_vision_ = tf_lidar_from_vision_ * t_off;
-  tf_ready_ = true;
-} catch (const tf2::TransformException & ex) {
-  RCLCPP_WARN(get_logger(), "vision tf not ready: %s", ex.what());
+    tf2::Matrix3x3 R_off;
+    R_off.setRPY(vision_yaw_offset_rpy_[0], vision_yaw_offset_rpy_[1], vision_yaw_offset_rpy_[2]);
+    const tf2::Transform t_off(R_off, tf2::Vector3(
+      vision_yaw_offset_xyz_[0], vision_yaw_offset_xyz_[1], vision_yaw_offset_xyz_[2]));
+    tf_lidar_from_vision_ = base * t_off;   // 每次都从 base 重算，不累积 offset
+    tf_ready_ = true;
+    return true;
+  } catch (const tf2::TransformException & ex) {
+    // 只在「从未成功过」时告警，2 s 退避避免刷屏；有缓存就继续用缓存
+    return tf_ready_;
+  }
 }
 ```
 
 语义：`p_lidar = tf_lidar_from_vision_ * p_gimbal`。
+
+**环境适配（实测踩到）**：本机 ROS 是 **lyrical**，`tf2` 的 `LinearMath/Transform` 与 `tf2_ros/buffer` 头从 `.h` 迁到了 `.hpp`，而旧 `.h` 会触发 `#warning`，本包开了 `-Werror` 直接编译失败。已用 `__has_include` 兼容两种布局：
+
+```cpp
+#if __has_include(<tf2/LinearMath/Transform.hpp>)
+#include <tf2/LinearMath/Transform.hpp>
+#else
+#include <tf2/LinearMath/Transform.h>
+#endif
+```
+
+> 另外发现 `ros_ws/build/` 里残留的是别的 ROS 发行版生成的构建缓存，`make` 会因 include 路径过期而失败（`pcl_ros/transforms.hpp` 找不到）。**改完代码请先 `rm -rf ros_ws/build/terrain_analysis` 再 `colcon build`**，不要直接 `make`。
 
 **前提核实**：TF 树里必须有 `gimbal_yaw` 与 `front_mid360`（由 `robot_state_publisher` 提供，整车启动时才有）。验证：
 
@@ -985,6 +1014,8 @@ ros2 run tf2_ros tf2_echo front_mid360 gimbal_yaw --ros-args \
 ### N3 — 合并进 `terrain_map`（A/B 出口共用）
 
 **位置**：`processLaserCloud()` 内，**`580`（`terrain_cloud_elev_` 填完）之后、`584`（`toROSMsg`）之前**。此时该云已在 `480` 行 `clear()` 并重建，插入点只对本帧生效。
+
+**实际实现**：插入点只有一行 `mergeVisionCloud();`，具体逻辑封装在该函数里（下面的代码块是它的等价逻辑，实际比这里多了统计计数与日志）。函数内部额外做了：`odom_` 未初始化时直接返回、`header.stamp` 双向超时判断（允许轻微时间回退）、每 100 帧打一次 `recv/used/skip_stale/skip_tf` 统计。
 
 ```cpp
   // ---- 视觉补盲点并入（新增） ----

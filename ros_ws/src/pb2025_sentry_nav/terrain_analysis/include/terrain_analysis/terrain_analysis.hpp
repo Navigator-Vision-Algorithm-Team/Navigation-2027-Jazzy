@@ -18,7 +18,9 @@
 #ifndef TERRAIN_ANALYSIS__TERRAIN_ANALYSIS_HPP_
 #define TERRAIN_ANALYSIS__TERRAIN_ANALYSIS_HPP_
 
+#include <chrono>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -30,6 +32,29 @@
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/joy.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
+// tf2 的 LinearMath 头在 Jazzy 是 .h、在新版（lyrical+）改成了 .hpp，两种都兼容
+#if defined(__has_include)
+#if __has_include(<tf2/LinearMath/Transform.hpp>)
+#include <tf2/LinearMath/Transform.hpp>
+#else
+#include <tf2/LinearMath/Transform.h>
+#endif
+#else
+#include <tf2/LinearMath/Transform.h>
+#endif
+// tf2_ros 的新版头同样迁移到了 .hpp，旧 .h 会触发 #warning（本包开启 -Werror）
+#if defined(__has_include)
+#if __has_include(<tf2_ros/buffer.hpp>)
+#include <tf2_ros/buffer.hpp>
+#include <tf2_ros/transform_listener.hpp>
+#else
+#include <tf2_ros/buffer.h>
+#include <tf2_ros/transform_listener.h>
+#endif
+#else
+#include <tf2_ros/buffer.h>
+#include <tf2_ros/transform_listener.h>
+#endif
 
 namespace terrain_analysis
 {
@@ -45,6 +70,14 @@ private:
   void joystickHandler(const sensor_msgs::msg::Joy::ConstSharedPtr joy);
   void clearingHandler(const example_interfaces::msg::Float32::ConstSharedPtr dis);
   void processLaserCloud();
+
+  // ---- 视觉补盲（任务一，方案 N1~N3） ----
+  // 订阅 vision/obstacle_cloud（frame_id=gimbal_yaw），缓存最新一帧
+  void visionCloudHandler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr msg);
+  // 取最新的 T_front_mid360 <- gimbal_yaw；查询失败时沿用上次缓存
+  bool updateVisionTransform();
+  // 把缓存的视觉点并入 terrain_cloud_elev_（odom 系），在读帧末尾调用
+  void mergeVisionCloud();
 
   std::string sensor_frame_;
   double scan_voxel_size_;
@@ -123,6 +156,38 @@ private:
   rclcpp::Subscription<sensor_msgs::msg::Joy>::SharedPtr joystick_sub_;
   rclcpp::Subscription<example_interfaces::msg::Float32>::SharedPtr clearing_sub_;
   rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr terrain_map_pub_;
+
+  // ---- 视觉补盲（任务一，方案 N1~N3）----
+  // 参数
+  bool vision_cloud_enable_ = false;
+  std::string vision_cloud_topic_ = "vision/obstacle_cloud";
+  std::string vision_frame_ = "gimbal_yaw";
+  double vision_intensity_ = 1.0;         // 必须落在 costmap 的 (0.1, 2.0)
+  double vision_voxel_size_ = 0.1;        // m，去重体素
+  double vision_max_range_ = 6.0;         // m，与 costmap local raytrace 对齐
+  double vision_timeout_ = 0.5;           // s，超时丢弃
+  std::vector<double> vision_yaw_offset_xyz_{0.0, 0.0, 0.0};
+  std::vector<double> vision_yaw_offset_rpy_{0.0, 0.0, 0.0};
+
+  // 数据（订阅回调写、processLaserCloud 读）
+  std::mutex vision_mutex_;
+  sensor_msgs::msg::PointCloud2::ConstSharedPtr vision_msg_;
+  size_t vision_recv_count_ = 0;
+  size_t vision_used_count_ = 0;
+  size_t vision_skip_stale_ = 0;
+  size_t vision_skip_tf_ = 0;
+  size_t vision_log_tick_ = 0;
+
+  // TF（只查一次静态外参，之后不查）
+  std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
+  std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
+  tf2::Transform tf_lidar_from_vision_;   // T_front_mid360 <- gimbal_yaw
+  bool tf_ready_ = false;
+  // TF 查询失败后的退避时间点，避免没有 gimbal_yaw 时每条点云都阻塞
+  std::chrono::steady_clock::time_point vision_tf_next_try_{};
+
+  pcl::VoxelGrid<pcl::PointXYZI> vision_voxel_;
+  rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr vision_cloud_sub_;
 };
 
 }  // namespace terrain_analysis

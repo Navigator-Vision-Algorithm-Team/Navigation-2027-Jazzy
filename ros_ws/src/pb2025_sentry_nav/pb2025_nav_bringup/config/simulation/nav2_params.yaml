@@ -127,6 +127,18 @@ terrain_analysis:
     max_rel_z: 0.5
     dis_ratio_z: 0.2                    # Z 值的最大最小范围由这两个值决定，但是并不等于这两个值，是有一个比例关系的，距离机器人越远，限定范围就越大，这其中考虑了坡度
 
+    # ---- 视觉补盲（任务一，方案 N4）----
+    # 仿真里没有视觉点云发布者，默认关闭；联调时可临时改 true 并手动发 vision/obstacle_cloud。
+    vision_cloud_enable: false
+    vision_cloud_topic: "vision/obstacle_cloud"
+    vision_frame: "gimbal_yaw"
+    vision_intensity: 1.0
+    vision_voxel_size: 0.1
+    vision_max_range: 6.0
+    vision_timeout: 0.5
+    vision_yaw_offset_xyz: [0.0, 0.0, 0.0]
+    vision_yaw_offset_rpy: [0.0, 0.0, 0.0]
+
 fake_vel_transform:
   ros__parameters:
     use_sim_time: True

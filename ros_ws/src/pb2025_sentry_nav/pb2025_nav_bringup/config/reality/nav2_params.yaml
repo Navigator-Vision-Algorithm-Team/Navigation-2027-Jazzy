@@ -134,6 +134,18 @@ terrain_analysis:
     max_rel_z: 0.5
     dis_ratio_z: 0.2                    # Z 值的最大最小范围由这两个值决定，但是并不等于这两个值，是有一个比例关系的，距离机器人越远，限定范围就越大，这其中考虑了坡度
 
+    # ---- 视觉补盲（任务一，方案 N4）----
+    # 关掉这一项，terrain_analysis 的行为与旧版本完全一致（A5 无回归判据）。
+    vision_cloud_enable: true
+    vision_cloud_topic: "vision/obstacle_cloud"   # 相对名，随 /red_standard_robot1 解析
+    vision_frame: "gimbal_yaw"                    # 视觉点云的表达系（= 视觉侧 yaw_axis）
+    vision_intensity: 1.0                         # 必须落在 costmap 的 (0.1, 2.0)
+    vision_voxel_size: 0.1                        # m，去重体素
+    vision_max_range: 6.0                         # m，与 local costmap 的 raytrace 范围对齐
+    vision_timeout: 0.5                           # s，超时丢弃
+    vision_yaw_offset_xyz: [0.0, 0.0, 0.0]        # gimbal_yaw -> vision yaw_axis 的固定偏差
+    vision_yaw_offset_rpy: [0.0, 0.0, 0.0]
+
 fake_vel_transform:
   ros__parameters:
     use_sim_time: false

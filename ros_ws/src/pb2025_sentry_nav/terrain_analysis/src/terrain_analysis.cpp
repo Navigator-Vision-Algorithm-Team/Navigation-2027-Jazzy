@@ -17,6 +17,8 @@
 
 #include "terrain_analysis/terrain_analysis.hpp"
 
+#include <cmath>
+
 #include "pcl_conversions/pcl_conversions.h"
 #include "pcl_ros/transforms.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
@@ -55,6 +57,17 @@ TerrainAnalysisNode::TerrainAnalysisNode(const rclcpp::NodeOptions & options)
   declare_parameter<double>("max_rel_z", max_rel_z_);
   declare_parameter<double>("dis_ratio_z", dis_ratio_z_);
 
+  // ---- 视觉补盲（任务一，方案 N4）----
+  declare_parameter<bool>("vision_cloud_enable", vision_cloud_enable_);
+  declare_parameter<std::string>("vision_cloud_topic", vision_cloud_topic_);
+  declare_parameter<std::string>("vision_frame", vision_frame_);
+  declare_parameter<double>("vision_intensity", vision_intensity_);
+  declare_parameter<double>("vision_voxel_size", vision_voxel_size_);
+  declare_parameter<double>("vision_max_range", vision_max_range_);
+  declare_parameter<double>("vision_timeout", vision_timeout_);
+  declare_parameter<std::vector<double>>("vision_yaw_offset_xyz", vision_yaw_offset_xyz_);
+  declare_parameter<std::vector<double>>("vision_yaw_offset_rpy", vision_yaw_offset_rpy_);
+
   get_parameter("sensor_frame", sensor_frame_);
   get_parameter("scan_voxel_size", scan_voxel_size_);
   get_parameter("decay_time", decay_time_);
@@ -83,6 +96,27 @@ TerrainAnalysisNode::TerrainAnalysisNode(const rclcpp::NodeOptions & options)
   get_parameter("max_rel_z", max_rel_z_);
   get_parameter("dis_ratio_z", dis_ratio_z_);
 
+  // ---- 视觉补盲（任务一，方案 N4）----
+  get_parameter("vision_cloud_enable", vision_cloud_enable_);
+  get_parameter("vision_cloud_topic", vision_cloud_topic_);
+  get_parameter("vision_frame", vision_frame_);
+  get_parameter("vision_intensity", vision_intensity_);
+  get_parameter("vision_voxel_size", vision_voxel_size_);
+  get_parameter("vision_max_range", vision_max_range_);
+  get_parameter("vision_timeout", vision_timeout_);
+  get_parameter("vision_yaw_offset_xyz", vision_yaw_offset_xyz_);
+  get_parameter("vision_yaw_offset_rpy", vision_yaw_offset_rpy_);
+
+  // 长度保护：配置写错时不要让后面越界
+  if (vision_yaw_offset_xyz_.size() != 3u) {
+    RCLCPP_WARN(get_logger(), "vision_yaw_offset_xyz 需要 3 个数，已重置为 0");
+    vision_yaw_offset_xyz_.assign(3, 0.0);
+  }
+  if (vision_yaw_offset_rpy_.size() != 3u) {
+    RCLCPP_WARN(get_logger(), "vision_yaw_offset_rpy 需要 3 个数，已重置为 0");
+    vision_yaw_offset_rpy_.assign(3, 0.0);
+  }
+
   laser_cloud_ = std::make_shared<pcl::PointCloud<pcl::PointXYZI>>();
   laser_cloud_crop_ = std::make_shared<pcl::PointCloud<pcl::PointXYZI>>();
   laser_cloud_dwz_ = std::make_shared<pcl::PointCloud<pcl::PointXYZI>>();
@@ -104,6 +138,30 @@ TerrainAnalysisNode::TerrainAnalysisNode(const rclcpp::NodeOptions & options)
     "map_clearing", 5,
     std::bind(&TerrainAnalysisNode::clearingHandler, this, std::placeholders::_1));
   terrain_map_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>("terrain_map", 2);
+
+  // ---- 视觉补盲（任务一，方案 N1~N3）----
+  // TF 只用来取一次静态外参 T_front_mid360 <- gimbal_yaw：
+  // 两者都固连在大yaw 板上，这条边与云台关节角无关，查一次即可，
+  // 之后每帧只用 odom_ + 这个常量，不做动态 TF 查询。
+  tf_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
+  tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_);
+
+  vision_voxel_.setLeafSize(
+    static_cast<float>(vision_voxel_size_), static_cast<float>(vision_voxel_size_),
+    static_cast<float>(vision_voxel_size_));
+
+  if (vision_cloud_enable_) {
+    vision_cloud_sub_ = create_subscription<sensor_msgs::msg::PointCloud2>(
+      vision_cloud_topic_, rclcpp::SensorDataQoS(),
+      std::bind(&TerrainAnalysisNode::visionCloudHandler, this, std::placeholders::_1));
+    RCLCPP_INFO(
+      get_logger(),
+      "视觉补盲已启用: topic=%s frame=%s max_range=%.1fm voxel=%.2fm intensity=%.2f timeout=%.1fs",
+      vision_cloud_topic_.c_str(), vision_frame_.c_str(), vision_max_range_, vision_voxel_size_,
+      vision_intensity_, vision_timeout_);
+  } else {
+    RCLCPP_INFO(get_logger(), "视觉补盲未启用 (vision_cloud_enable=false)");
+  }
 
   for (auto & i : terrain_voxel_cloud_) {
     i = std::make_shared<pcl::PointCloud<pcl::PointXYZI>>();
@@ -579,6 +637,13 @@ void TerrainAnalysisNode::processLaserCloud()
     }
   }
 
+  // ---- 视觉补盲点并入（方案 N3）----
+  // 位置很关键：必须在 terrain_cloud_elev_ 填完（上面）之后、toROSMsg（下面）之前。
+  // 此时 terrain_cloud_elev_ 是 odom 系，mergeVisionCloud() 把视觉点也变到 odom 系后并入，
+  // 后面统一做 odom -> sensor_frame_ 的反变换，视觉点自动跟着走，不用重复实现坐标逻辑。
+  // 同一处改动同时支撑出口 A（costmap）与出口 B（pointcloud_to_laserscan -> slam_toolbox）。
+  mergeVisionCloud();
+
   clearing_cloud_ = false;
 
   // Publish points with elevation
@@ -596,6 +661,139 @@ void TerrainAnalysisNode::processLaserCloud()
 
   // Publish the transformed point cloud
   terrain_map_pub_->publish(terrain_cloud_lidar);
+}
+
+// ---------------------------------------------------------------------------
+// 视觉补盲（任务一，方案 N1~N3）
+// ---------------------------------------------------------------------------
+
+void TerrainAnalysisNode::visionCloudHandler(
+  const sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
+{
+  // 只保留最新一帧：雷达 20 Hz、视觉 10 Hz，攒旧帧没有意义
+  std::lock_guard<std::mutex> lk(vision_mutex_);
+  vision_msg_ = msg;
+  ++vision_recv_count_;
+}
+
+bool TerrainAnalysisNode::updateVisionTransform()
+{
+  // 每帧重新取，而不是启动时查一次就缓存：
+  // 实车模型 uic2025_sentry_robot 里 front_mid360 挂在 gimbal_yaw 下（静态边），
+  // 但另一份模型 pb2025_sentry_robot 里它挂在 chassis 下 —— 那种情况下
+  // T_lidar<-gimbal_yaw 会随云台 yaw 关节变化，缓存会让视觉点整体转错。
+  // TF 查询在这个尺度下是微秒级，20 Hz 完全无压力，所以直接用最新值最安全。
+  try {
+    const auto tf_stamped = tf_buffer_->lookupTransform(
+      sensor_frame_, vision_frame_, tf2::TimePointZero, tf2::durationFromSec(0.0));
+    tf2::Transform base;
+    tf2::fromMsg(tf_stamped.transform, base);
+
+    // 补偿 gimbal_yaw 与视觉 yaw_axis 的固定偏差（默认全 0，见方案 Q1）
+    tf2::Matrix3x3 R_off;
+    R_off.setRPY(
+      vision_yaw_offset_rpy_[0], vision_yaw_offset_rpy_[1], vision_yaw_offset_rpy_[2]);
+    const tf2::Transform t_off(
+      R_off, tf2::Vector3(
+               vision_yaw_offset_xyz_[0], vision_yaw_offset_xyz_[1], vision_yaw_offset_xyz_[2]));
+    tf_lidar_from_vision_ = base * t_off;
+
+    if (!tf_ready_) {
+      const auto origin = tf_lidar_from_vision_.getOrigin();
+      RCLCPP_INFO(
+        get_logger(), "视觉外参就绪: %s <- %s  平移(%.3f, %.3f, %.3f)", sensor_frame_.c_str(),
+        vision_frame_.c_str(), origin.x(), origin.y(), origin.z());
+    }
+    tf_ready_ = true;
+    return true;
+  } catch (const tf2::TransformException & ex) {
+    // 只在「从未成功过」时告警，并按 2 s 退避避免刷屏
+    if (!tf_ready_) {
+      const auto now_steady = std::chrono::steady_clock::now();
+      if (now_steady >= vision_tf_next_try_) {
+        vision_tf_next_try_ = now_steady + std::chrono::seconds(2);
+        RCLCPP_WARN(
+          get_logger(),
+          "视觉外参查询失败 (%s -> %s): %s。确认 robot_state_publisher 已发布 gimbal_yaw",
+          sensor_frame_.c_str(), vision_frame_.c_str(), ex.what());
+      }
+    }
+    // 有缓存就继续用缓存，没有才算失败
+    return tf_ready_;
+  }
+}
+
+void TerrainAnalysisNode::mergeVisionCloud()
+{
+  if (!vision_cloud_enable_) return;
+  if (odom_.header.frame_id.empty()) return;  // 还没收到 lidar_odometry
+
+  sensor_msgs::msg::PointCloud2::ConstSharedPtr vmsg;
+  size_t recv = 0;
+  {
+    std::lock_guard<std::mutex> lk(vision_mutex_);
+    vmsg = vision_msg_;
+    recv = vision_recv_count_;
+  }
+  if (!vmsg) return;
+
+  // 新鲜度判据：header.stamp 是图像采集时刻（方案 §4.3），不是发布时刻
+  const rclcpp::Time stamp(vmsg->header.stamp);
+  const double age = (this->now() - stamp).seconds();
+  if (age > vision_timeout_ || age < -vision_timeout_) {
+    ++vision_skip_stale_;
+    return;
+  }
+
+  if (!updateVisionTransform()) {
+    ++vision_skip_tf_;
+    return;
+  }
+
+  // T_odom<-gimbal_yaw = T_odom<-front_mid360 * T_front_mid360<-gimbal_yaw
+  tf2::Transform tf_odom_to_lidar;
+  tf2::fromMsg(odom_.pose.pose, tf_odom_to_lidar);
+  const tf2::Transform tf_odom_to_vision = tf_odom_to_lidar * tf_lidar_from_vision_;
+
+  sensor_msgs::msg::PointCloud2 v_in_odom;
+  pcl_ros::transformPointCloud("odom", tf_odom_to_vision, *vmsg, v_in_odom);
+
+  pcl::PointCloud<pcl::PointXYZI> raw;
+  pcl::fromROSMsg(v_in_odom, raw);
+  if (raw.empty()) return;
+
+  pcl::PointCloud<pcl::PointXYZI>::Ptr raw_ptr =
+    std::make_shared<pcl::PointCloud<pcl::PointXYZI>>(raw);
+  pcl::PointCloud<pcl::PointXYZI>::Ptr filtered(new pcl::PointCloud<pcl::PointXYZI>());
+  vision_voxel_.setInputCloud(raw_ptr);
+  vision_voxel_.filter(*filtered);
+
+  const float ox = static_cast<float>(odom_.pose.pose.position.x);
+  const float oy = static_cast<float>(odom_.pose.pose.position.y);
+  const float max_r = static_cast<float>(vision_max_range_);
+  const float intensity = static_cast<float>(vision_intensity_);
+
+  size_t added = 0;
+  for (auto & p : filtered->points) {
+    if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) continue;
+    const float dx = p.x - ox;
+    const float dy = p.y - oy;
+    if (dx * dx + dy * dy > max_r * max_r) continue;
+    // 必须覆盖 intensity：整条 map 点强度 = 离地高度(0~0.5)，
+    // 而 IntensityObstacleLayer 只接受 (0.1, 2.0)，视觉点统一给 1.0 以便区分与保留
+    p.intensity = intensity;
+    terrain_cloud_elev_->push_back(p);
+    ++added;
+  }
+
+  if (added > 0) ++vision_used_count_;
+
+  // 每 100 帧打一次统计，联调时用来区分「没收到」还是「被过滤掉」
+  if (++vision_log_tick_ % 100u == 0u) {
+    RCLCPP_INFO(
+      get_logger(), "视觉补盲: recv=%zu used=%zu skip_stale=%zu skip_tf=%zu 本帧=%zu/%zu", recv,
+      vision_used_count_, vision_skip_stale_, vision_skip_tf_, added, filtered->size());
+  }
 }
 }  // namespace terrain_analysis
 
