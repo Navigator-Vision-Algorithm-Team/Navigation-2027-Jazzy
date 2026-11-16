@@ -27,7 +27,10 @@
 #include "nav_msgs/msg/odometry.hpp"
 #include "nav_msgs/msg/path.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
+#include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_broadcaster.h"
+#include "tf2_ros/transform_listener.h"
 
 namespace fake_vel_transform
 {
@@ -45,11 +48,16 @@ private:
   void cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg);
   void cmdSpinCallback(example_interfaces::msg::Float32::SharedPtr msg);
   void publishTransform();
+  void jointStateCallback(const sensor_msgs::msg::JointState::ConstSharedPtr msg);
+  void publishVelocity(const geometry_msgs::msg::Twist::SharedPtr & twist);
+  bool isFresh(const rclcpp::Time & stamp) const;
+  bool hasFreshState() const;
   geometry_msgs::msg::Twist transformVelocity(
     const geometry_msgs::msg::Twist::SharedPtr & twist, float yaw_diff);
 
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_sub_;
   rclcpp::Subscription<example_interfaces::msg::Float32>::SharedPtr cmd_spin_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr joint_state_sub_;
 
   message_filters::Subscriber<nav_msgs::msg::Odometry> odom_sub_filter_;
   message_filters::Subscriber<nav_msgs::msg::Path> local_plan_sub_filter_;
@@ -60,6 +68,8 @@ private:
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_chassis_pub_;
 
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
+  std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
+  std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
 
   rclcpp::TimerBase::SharedPtr timer_;
 
@@ -71,6 +81,14 @@ private:
   std::string input_cmd_vel_topic_;
   std::string output_cmd_vel_topic_;
   float spin_speed_;
+  bool use_chassis_velocity_{false};
+  std::string chassis_frame_;
+  double state_timeout_{0.3};
+  bool velocity_active_{false};
+  nav_msgs::msg::Odometry::ConstSharedPtr current_odometry_;
+  sensor_msgs::msg::JointState::ConstSharedPtr last_joint_state_;
+  rclcpp::Time last_joint_receive_time_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_cmd_receive_time_{0, 0, RCL_ROS_TIME};
 
   std::mutex cmd_vel_mutex_;
   geometry_msgs::msg::Twist::SharedPtr latest_cmd_vel_;

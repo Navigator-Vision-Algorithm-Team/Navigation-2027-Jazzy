@@ -1,23 +1,26 @@
 # Navigation-2027-Jazzy
 
-2027 导航代码，当前部署环境为 Ubuntu 24.04 + ROS2 Jazzy。
+MIX-NUC 上的哨兵导航，使用 Ubuntu 24.04、ROS 2 Jazzy 和 MID-360S。雷达随云台转动，Point-LIO 提供里程计，small_gicp 用先验点云定位，Nav2 在二维代价地图上规划。导航通过同机自瞄通信程序向底盘发送速度。
 
-当前整理版保留远端目标决策与 Gazebo 功能，并合入本地 MID360S、重定位、速度变换和控制器更新。首次使用需要重新编译；编译、地图准备和可选功能说明见 [部署说明](docs/DEPLOYMENT.md)。
+## 当前实车配置
 
-这套导航在整车使用时需要配合自瞄端的通信程序。自瞄与导航在同一台电脑的 ROS2 Jazzy 环境中运行，已确认速度订阅和 JointState 发布端点，并完成模拟关节反馈到模型 TF 的检查。真实关节反馈的物理含义、完整坐标链及故障停车仍需继续验收。
+参数依据 **2026-11-14** 的实车运行记录。默认实车 YAML 选择底盘系输出。ROS 的 X 向前、Y 向左，电控的 Y 向右，通信封包时对 `vy` 取反一次。退让目标为 **0.50 m**，请求速度 **1.00 m/s**，单次限时 **3 s**。成功退让后稳定 **3 s** 再规划。决策节点有独立的目标超时和取消策略。
 
-## 当前进度
+- 保存地图导航使用 `room_202611013`，车上已有同名 YAML、PGM 和 PCD；部署到新机器时从场地图资产补齐这三个文件。
+- 11 月 14 日测得点云约 20 Hz、IMU 约 200 Hz、里程计约 20 Hz。日志记录过 RViz 目标成功，也出现过重复启动导致的同名节点和 TF 超时。持续定位、整车受阻恢复和故障停车仍待验收。
 
-当前新机是 Ubuntu 24.04 + ROS2 Jazzy，正式目录为 `/home/ubuntu/Navigation-2027`。以下状态更新于 2026-11-09，参数按最后确认的实车配置同步。
+## 在已部署的车上使用
 
-- 已完成 Jazzy 兼容修改，相关 17 个包编译通过；Nav2 主要节点完成过配置检查。
-- MID-360S 已接通，点云约 20 Hz、IMU 约 200 Hz；Point-LIO 里程计和配准点云约 20 Hz，已完成桌面短距离移动测试。
-- 已保存 `room_20261022.pcd`（64240 点），small_gicp 能加载地图并完成初始化，但存在间歇未收敛，稳定性检查暂缓。
-- 雷达已固定在随云台 yaw 转动的安装位置，已同步安装外参、静止 IMU 重力配平值及 SLAM 生命周期修复；额外自旋默认关闭。
-- 实车通信已接入，现场反馈建图模式 Goal 已可执行；保存地图后的持续定位、完整方向与停止测试、通信故障处理尚未形成完整验收记录。
-- PCD 和二维地图需要来自同一次建图并核对坐标叠合，不能把建图模式 Goal 可用当作保存地图定位已通过。
+开机后先执行 `systemctl is-active rm.service`。车上的服务负责启动自瞄、串口和完整导航。服务运行时，在 Ubuntu **桌面终端** 用下面的命令只打开 RViz。操作前先确认桌面没有已有窗口。
 
-完整待办和验收条件见 [TODO](TODO.md)。
+```bash
+source /opt/ros/jazzy/setup.bash
+source /home/ubuntu/Navigation-2027/ros_ws/install/setup.bash
+export ROS_DOMAIN_ID=0
+ros2 launch pb2025_nav_bringup rviz_launch.py namespace:=red_standard_robot1
+```
+
+检查导航时，`ros2 action info /red_standard_robot1/navigate_to_pose` 应只有一个服务端，`ros2 lifecycle get /red_standard_robot1/bt_navigator` 应返回 `active [3]`。服务脚本等待 launch 进程退出才重试；即使服务显示 active，Nav2 也可能仍是 inactive。雷达发现、TF、代价地图和重复实例的排查见[实车运行说明](docs/实车运行说明.md)。
 
 ## 应该先看什么
 
@@ -29,7 +32,7 @@
 | 快速核对已有话题、目标点 Action 和决策输入 | [通信规范](通信规范.md) |
 | 查看原有依赖、地图目录和可选功能 | [部署说明](docs/DEPLOYMENT.md) |
 
-`docs/DEPLOYMENT.md` 保留的是原 Humble 环境的源码部署说明，依赖和目录说明可参考；当前新机使用 Jazzy，环境加载按本 README 执行。本仓库已收录新机编译通过的 Jazzy 适配和当前交接文档；此前的 `Navigation-2027` 仓库和整理压缩包仍保留原版本，后续进度以本仓库为准。
+构建和依赖见[部署说明](docs/DEPLOYMENT.md)。节点参数逐项列在[实车参数索引](docs/实车参数索引.md)。
 
 ## 目录说明
 
@@ -66,7 +69,7 @@ source install/setup.bash
 
 ## 启动串口
 
-整车导航启动前，需要先运行自瞄侧通信程序，提供导航速度接收和云台关节反馈。当前实车使用外部自瞄工程的 `build/tests/sentry_multithread_debug`，启动命令见 [操作流程](docs/建图和导航验证_Jazzy.txt)，该程序源码不在本仓库中。收发约定和剩余验收要求见 [导航与自瞄通信接口说明](导航与自瞄通信接口说明.md)。共用的硬件串口由通信程序统一读写。
+整车导航启动前，需要先运行自瞄侧通信程序，提供导航速度接收和云台关节反馈。当前实车使用外部自瞄工程的 `build/sentry_multithread`，启动命令见 [操作流程](docs/建图和导航验证_Jazzy.txt)，该程序源码不在本仓库中。收发约定和剩余验收要求见 [导航与自瞄通信接口说明](导航与自瞄通信接口说明.md)。共用的硬件串口由通信程序统一读写。
 
 仓库保留独立的 `standard_robot_pp_ros2-main/` 组件，它不在 `ros_ws/src` 中，需按其自身 README 和实际部署流程准备；是否采用它由新通信实现决定，不默认要求再启动一份。
 
@@ -94,30 +97,13 @@ ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
 
 ## 导航模式
 
-导航时关闭 SLAM，并指定地图名。以下 `final2` 仍是原有示例，只有对应场地的地图和定位都准备好后才能使用：
-
-```bash
-cd ros_ws
-source install/setup.bash
-ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
-  world:=final2 \
-  slam:=False \
-  use_robot_state_pub:=True
-```
-
-其中 `world:=final2` 里的 `final2` 是地图名字，可以根据实际使用的地图修改。比如地图文件名换成 `dona` 时，就把参数改成：
-
-```bash
-world:=dona
-```
-
-当前新建的 `room_20261022.pcd` 位于 `ros_ws/src/pb2025_sentry_nav/pb2025_nav_bringup/pcd/reality/`。它只是已验证保存和读取的三维测试地图，尚无配套的 `room_20261022.yaml` / `.pgm`；不能仅把 `world` 改成 `room_20261022` 就认定完整导航已准备好。
+车上服务使用 `slam:=False`。需要手动加载已有地图时，先确认自启动导航已退出，只运行一套模型、雷达、里程计与 Nav2。手动入口、地图文件检查和关闭自动决策的参数见[建图和导航验证](docs/建图和导航验证_Jazzy.txt)第七节。
 
 ## 注意事项
 
 - 自动目标决策保留 `use_goal_decision` 开关，默认 `False`。启用方式、坐标和接口前提见 [部署说明](docs/DEPLOYMENT.md)。
 - 启动顺序为：先启动自瞄侧统一通信程序，再启动建图或导航；不要为同一串口额外启动独立通信节点。
-- 最终速度接口为 `/red_standard_robot1/cmd_vel`，类型为 `geometry_msgs/msg/Twist`。按 `gimbal_yaw` 方向处理，额外自旋默认设为 0；ROS 中正 Y 向左，外部通信封包通过一次 Y 取反适配电控的正 vy 向右。限幅、旋转方向和超时停车仍需实测。
+- 最终速度接口为 `/red_standard_robot1/cmd_vel`，类型 `geometry_msgs/msg/Twist`。`use_chassis_velocity=False` 使用云台系，True 使用底盘系；额外自旋默认 0。ROS 正 Y 向左，封包对 vy 取反一次适配电控。切换后通信/电控须匹配，方向与停止需实测。
 - 实际云台反馈要求 `sensor_msgs/msg/JointState`，名称、弧度单位、零位和时间戳需要与模型一致。详细约定见通信文档。
 - `build/`, `install/`, `log/` 不建议提交到 GitHub，换机器后应重新编译生成。
 - 点云数据与源码分开管理，本仓库及源码压缩包不包含 PCD。旧 `Navigation-2027` 仓库已跟踪的 `dona.pcd` 仍保留在旧仓库，不因新仓库省略地图而删除。

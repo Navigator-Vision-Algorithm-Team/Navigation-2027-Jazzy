@@ -8,3 +8,5 @@
 *.xml text eol=lf
 *.cmake text eol=lf
 CMakeLists.txt text eol=lf
+/deploy/mix-nuc/85-livox-discovery text eol=lf
+/deploy/mix-nuc/rm.service text eol=lf

@@ -333,17 +333,17 @@ void GoalDecisionNode::sendGoal(const std::string & point_name)
               point_name.c_str(), goal.pose.header.frame_id.c_str());
 
   const std::string captured = point_name;
-  action_client_->async_send_goal(
-    goal,
+  rclcpp_action::Client<NavigateToPose>::SendGoalOptions send_goal_options;
+  send_goal_options.goal_response_callback =
     [this, captured](GoalHandle::SharedPtr goal_handle) {
       this->goalResponseCallback(goal_handle, captured);
-    },
-    [this, captured](GoalHandle::SharedPtr,
-                     const std::shared_ptr<const NavigateToPose::Feedback> /*feedback*/) {
-      (void)this;
-      (void)captured;
+    };
+  send_goal_options.feedback_callback =
+    [](GoalHandle::SharedPtr,
+       const std::shared_ptr<const NavigateToPose::Feedback> /*feedback*/) {
       // feedback (e.g. distance_remaining) could be logged here if desired
-    });
+    };
+  action_client_->async_send_goal(goal, send_goal_options);
 }
 
 void GoalDecisionNode::cancelCurrentGoal()
@@ -374,7 +374,8 @@ void GoalDecisionNode::goalResponseCallback(
   RCLCPP_INFO(get_logger(), "Goal '%s' accepted by server.", point_name.c_str());
 
   const std::string captured = point_name;
-  auto result_future = goal_handle->get_result_async(
+  auto result_future = action_client_->async_get_result(
+    goal_handle,
     [this, captured](const GoalHandle::WrappedResult & result) {
       this->resultCallback(result, captured);
     });

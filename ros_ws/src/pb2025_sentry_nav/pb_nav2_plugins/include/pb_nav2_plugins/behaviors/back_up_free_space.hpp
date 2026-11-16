@@ -56,7 +56,8 @@ public:
    * @param command Goal to execute
    * @return Status of behavior
    */
-  nav2_behaviors::ResultStatus onRun(const std::shared_ptr<const BackUpAction::Goal> command) override;
+  nav2_behaviors::ResultStatus onRun(
+    const std::shared_ptr<const BackUpAction::Goal> command) override;
 
   /**
    * @brief Loop function to run behavior
@@ -65,10 +66,12 @@ public:
   nav2_behaviors::ResultStatus onCycleUpdate() override;
 
 protected:
+  bool fetchCostmap(nav2_msgs::msg::Costmap & map);
+  geometry_msgs::msg::Twist velocityInCommandFrame(double yaw) const;
   /**
    * @brief Gather free points within a specified radius from the center in the costmap.
    *
-   * This function iterates through the costmap and collects points that are free (costmap value is 0)
+   * This function iterates through the costmap and collects free points (costmap value is 0)
    * and within the specified radius from the given center coordinates (center_x, center_y).
    *
    * @param costmap The costmap to search for free points.
@@ -94,6 +97,7 @@ protected:
 
   // parameters
   std::string service_name_;
+  std::string chassis_frame_{"chassis"};
   double max_radius_;
   bool visualize_;
 };

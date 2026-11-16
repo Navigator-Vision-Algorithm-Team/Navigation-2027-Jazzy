@@ -1,11 +1,12 @@
 建图、地图保存和导航验证
 适用：MIX-NUC / Ubuntu 24.04 / ROS 2 Jazzy
 正式导航目录：/home/ubuntu/Navigation-2027
-整理日期：2026-11-08
+实车参数核对日期：2026-11-14
 
 用途：建立当前场地地图，保存二维地图和三维点云，再用保存的地图检查定位与导航。
 所有命令均在 Ubuntu 终端执行。逐节执行，报错先停下。
-本文提供操作流程，不代表已经执行保存或完成新地图定位验收。
+已有地图名为 room_202611013。新建图时请使用新名称。
+实车自启动运行时，仅查看桌面请单独启动 rviz_launch.py；手动建图或导航前先确认没有第二套完整实例，见 docs/实车运行说明.md。
 
 一、地图名到底在哪里改
 
@@ -50,7 +51,7 @@ source /opt/ros/jazzy/setup.bash
 export ROS_DOMAIN_ID=0
 export ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
 cd /home/ubuntu/autoaim/RM_Vision_2027
-./build/tests/sentry_multithread_debug ./configs/sentry_example.yaml
+./build/sentry_multithread ./configs/sentry_example.yaml
 
 串口由自瞄程序管理。不要同时启动旧 rm_serial_driver、serial_node.py 或其他串口测试程序。
 当前约定：ROS 速度使用 X 前、Y 左；串口包使用正 vx 向前、正 vy 向右。
@@ -224,7 +225,7 @@ fi
 
 1. ROS 2 Humble 改为 Jazzy，每个新终端加载 /opt/ros/jazzy/setup.bash。
 2. /home/ubuntu/navigation_2025 改为正式目录 /home/ubuntu/Navigation-2027。
-3. 旧 rm_serial_driver 启动方式改为当前 sentry_multithread_debug 自瞄通信程序。
+3. 旧 rm_serial_driver 启动方式改为当前 sentry_multithread 自瞄通信程序。
 4. 保存命令明确使用 /red_standard_robot1/map 和 map_saver/save_map。
 5. 原文多处“地图名”统一为第三节 MAP_NAME；其余命令通过变量引用。
 6. PCD 使用已核对的 scans.pcd 输出名；先保留旧图，再正常退出生成本轮点云。

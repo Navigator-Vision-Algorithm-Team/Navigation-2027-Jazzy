@@ -228,7 +228,7 @@ decisions:                       # 决策阈值
   hp_return_threshold: 30            # current_hp <= maximum_hp * 30% => 返回出生点（缺省 30，百分比）
 
 safety:                          # 单个目标的失败处理
-  goal_timeout_sec: 60.0         # 单个目标超过此秒数 => 取消并按失败处理（必须 > 0）
+  goal_timeout_sec: 5.0         # 单个目标超过此秒数 => 取消并按失败处理（必须 > 0）
   max_retries: 2                 # 同一个点最多重发几次（0 = 不重试）
   retry_delay_sec: 3.0           # 每次重试前的等待
 
@@ -278,7 +278,7 @@ localization:                    # 定位就绪门控
 |---|---|---|---|
 | `home` | 0.0 | 0.0 | 0.0 |
 | `spawn` | 0.5 | 0.0 | 0.0 |
-| `center` | 3.5 | 1.2 | 1.57 |
+| `center` | 2.60 | 5.50 | 1.57 |
 
 > ⚠️ 这些是**占位数值**，随赛场地图变化需自行填写。
 

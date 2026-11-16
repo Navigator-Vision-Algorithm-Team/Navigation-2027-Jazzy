@@ -1,0 +1,21 @@
+#!/bin/sh
+# Direct MID-360S discovery to the lidar when Ethernet and Wi-Fi share a host IP.
+[ "$1" = enp3s0 ] || exit 0
+[ "${CONNECTION_UUID:-}" = cdeda2eb-edba-3606-8298-a980dfab72c2 ] || exit 0
+case "$2" in
+  up|reapply)
+    /usr/sbin/nft -f - <<'RULES'
+add table ip rm_livox_discovery
+delete table ip rm_livox_discovery
+add table ip rm_livox_discovery
+add chain ip rm_livox_discovery output { type route hook output priority mangle; policy accept; }
+add rule ip rm_livox_discovery output ip saddr 192.168.1.50 ip daddr 255.255.255.255 udp sport 56000 udp dport 56000 counter ip daddr set 192.168.1.117
+RULES
+    ;;
+  down)
+    /usr/sbin/nft -f - <<'RULES'
+add table ip rm_livox_discovery
+delete table ip rm_livox_discovery
+RULES
+    ;;
+esac

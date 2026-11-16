@@ -1,46 +1,62 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<root BTCPP_format="3"
-      main_tree_to_execute="MainTree">
+<?xml version='1.0' encoding='utf-8'?>
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
-    <RecoveryNode name="NavigateRecovery"
-                  number_of_retries="10">
-      <PipelineSequence name="NavigateWithReplanning">
-        <RateController hz="3.0">
-          <RecoveryNode name="ComputePathThroughPoses"
-                        number_of_retries="1">
-            <ReactiveSequence>
-              <RemovePassedGoals input_goals="{goals}"
-                                 output_goals="{goals}"
-                                 radius="0.7"/>
-              <ComputePathThroughPoses goals="{goals}"
-                                       path="{path}"
-                                       planner_id="GridBased"/>
-            </ReactiveSequence>
-            <ClearEntireCostmap name="ClearGlobalCostmap-Context"
-                                service_name="global_costmap/clear_entirely_global_costmap"/>
+    <ReactiveFallback name="GoalChangeOrNavigation">
+      <!-- Halt old planning, tracking and recovery before executing a new Goal. -->
+      <ReactiveSequence>
+        <RecoveryGoalUpdated goals="{goals}" />
+        <Sleep msec="1" />
+        <AlwaysFailure />
+      </ReactiveSequence>
+      <Sequence name="KeepNavigationGoal">
+        <SetBlackboard output_key="compute_path_error_code" value="0" />
+        <SetBlackboard output_key="follow_path_error_code" value="0" />
+        <!-- A blocked attempt never ends the Goal. Only the navigation pipeline
+           can succeed; cancellation/preemption still halts the whole tree. -->
+        <RetryUntilSuccessful num_attempts="-1">
+          <RecoveryNode name="NavigateRecovery" number_of_retries="1">
+            <PipelineSequence name="NavigateWithReplanning">
+              <RateController hz="3.0">
+                <Sequence>
+                  <SetBlackboard output_key="compute_path_error_code" value="300" />
+                  <ReactiveSequence>
+                    <RemovePassedGoals input_goals="{goals}" output_goals="{goals}" radius="0.7" />
+                    <ComputePathThroughPoses goals="{goals}" path="{path}" planner_id="GridBased" error_code_id="{compute_path_error_code}" />
+                  </ReactiveSequence>
+                </Sequence>
+              </RateController>
+              <Sequence>
+                <SetBlackboard output_key="follow_path_error_code" value="100" />
+                <FollowPath path="{path}" controller_id="FollowPath" error_code_id="{follow_path_error_code}" />
+              </Sequence>
+            </PipelineSequence>
+            <Fallback name="RetreatOrWaitForValidInput">
+              <Sequence name="RetreatWhenMotionIsBlocked">
+                <Fallback name="KnownMotionFailure">
+                  <Sequence>
+                    <ScriptCondition code="compute_path_error_code == 0" />
+                    <WouldAControllerRecoveryHelp error_code="{follow_path_error_code}" />
+                    <ScriptCondition code="follow_path_error_code != 100" />
+                  </Sequence>
+                  <!-- START_OCCUPIED for single-goal / multi-goal planners. -->
+                  <ScriptCondition code="compute_path_error_code == 205 || compute_path_error_code == 305" />
+                </Fallback>
+                <RetryUntilSuccessful num_attempts="2">
+                  <Sequence>
+                    <Sleep msec="500" />
+                    <BackUp backup_dist="0.50" backup_speed="1.00" time_allowance="3.0" />
+                    <!-- Let gimbal motion settle after a successful retreat. -->
+                    <Sleep msec="3000" />
+                  </Sequence>
+                </RetryUntilSuccessful>
+              </Sequence>
+              <!-- Preserve the Goal even if both retreats fail, or feedback /
+                   the destination does not currently permit a safe motion. -->
+              <Sleep msec="1000" />
+            </Fallback>
           </RecoveryNode>
-        </RateController>
-        <RecoveryNode name="FollowPath"
-                      number_of_retries="10">
-          <FollowPath path="{path}"
-                      controller_id="FollowPath"/>
-          <ClearEntireCostmap name="ClearLocalCostmap-Context"
-                              service_name="local_costmap/clear_entirely_local_costmap"/>
-        </RecoveryNode>
-      </PipelineSequence>
-      <ReactiveFallback name="RecoveryFallback">
-        <GoalUpdated/>
-        <RoundRobin name="RecoveryActions">
-          <Sequence name="ClearingActions">
-            <ClearEntireCostmap name="ClearLocalCostmap-Subtree"
-                                service_name="local_costmap/clear_entirely_local_costmap"/>
-            <ClearEntireCostmap name="ClearGlobalCostmap-Subtree"
-                                service_name="global_costmap/clear_entirely_global_costmap"/>
-          </Sequence>
-          <BackUp backup_dist="0.50"
-                  backup_speed="0.20"/>
-        </RoundRobin>
-      </ReactiveFallback>
-    </RecoveryNode>
+        </RetryUntilSuccessful>
+      </Sequence>
+    </ReactiveFallback>
   </BehaviorTree>
 </root>

@@ -1,6 +1,6 @@
 # 编译与部署说明
 
-本目录是用于版本管理的源码，构建产物、安装环境、日志、缓存和历史备份不随源码分发。沿用项目原有的 Linux / ROS2 Humble 环境；在 Windows 上整理文件不代表已经通过目标机器构建或实车测试。
+本目录是用于版本管理的源码，构建产物、安装环境、日志、缓存和历史备份不随源码分发。目标平台为 Ubuntu 24.04 x86-64 和 ROS 2 Jazzy。车上已有工作区可直接加载。
 
 ## 目录与依赖
 
@@ -30,9 +30,9 @@ sudo cmake --install small_gicp/build
 再编译 ROS 工作区：
 
 ```bash
-source /opt/ros/humble/setup.bash
+source /opt/ros/jazzy/setup.bash
 cd ros_ws
-rosdep install --from-paths src --ignore-src --rosdistro humble -r -y
+rosdep install --from-paths src --ignore-src --rosdistro jazzy -r -y
 colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
 source install/setup.bash
 ```
@@ -43,16 +43,7 @@ source install/setup.bash
 
 ## 地图与启动
 
-实机入口仍为：
-
-```bash
-ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
-  world:=final2 \
-  slam:=False \
-  use_robot_state_pub:=True
-```
-
-`final2` 仅是原 README 示例，使用时替换为目标机器实际地图名。地图通常需要配套：
+已部署的 MIX-NUC 优先使用车上的 rm.service，当前地图为 `room_202611013`。查看桌面、手动启动和运行时检查见[实车运行说明](实车运行说明.md)。已有地图导航需要三份配套资源：
 
 - `pb2025_nav_bringup/map/reality/<world>.yaml`
 - YAML 指向的 PGM 图片
@@ -76,7 +67,7 @@ ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
 
 ```bash
 ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
-  world:=final2 \
+  world:=room_202611013 \
   slam:=False \
   use_robot_state_pub:=True \
   use_goal_decision:=True

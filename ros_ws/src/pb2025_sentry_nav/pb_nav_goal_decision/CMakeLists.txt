@@ -39,14 +39,23 @@ ament_target_dependencies(${PROJECT_NAME}
   std_msgs
   action_msgs
   tf2_msgs)
+target_link_libraries(${PROJECT_NAME} yaml-cpp::yaml-cpp)
 
 rclcpp_components_register_node(${PROJECT_NAME}
   PLUGIN "pb_nav_goal_decision::GoalDecisionNode"
   EXECUTABLE goal_decision_node)
 
 install(DIRECTORY include/ DESTINATION include)
-install(TARGETS ${PROJECT_NAME} DESTINATION lib/${PROJECT_NAME})
+install(TARGETS ${PROJECT_NAME}
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION bin)
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
+
+if(NOT WIN32)
+  ament_environment_hooks(
+    "${ament_cmake_package_templates_ENVIRONMENT_HOOK_LIBRARY_PATH}")
+endif()
 
 ament_package()

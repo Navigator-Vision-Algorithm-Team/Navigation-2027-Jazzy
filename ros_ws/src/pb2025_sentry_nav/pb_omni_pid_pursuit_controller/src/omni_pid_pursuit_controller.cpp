@@ -268,7 +268,8 @@ geometry_msgs::msg::TwistStamped OmniPidPursuitController::computeVelocityComman
   cmd_vel.twist.angular.z = angular_vel;
 
   if (enable_collision_guard_ && isCollisionDetected(pose, cmd_vel.twist)) {
-    throw nav2_core::ControllerException("Collision detected in the trajectory. Stopping the robot!");
+    throw nav2_core::ControllerException(
+      "Collision detected in the trajectory. Stopping the robot!");
   }
 
   return cmd_vel;

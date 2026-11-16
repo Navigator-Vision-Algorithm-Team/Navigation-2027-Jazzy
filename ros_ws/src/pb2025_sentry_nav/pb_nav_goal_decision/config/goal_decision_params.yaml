@@ -2,7 +2,7 @@
 #
 # - goal_points: named points the FSM navigates to. Coordinates are explicit
 #   (map frame) so that changing the map only requires editing this file.
-# - decisions:   thresholds for the two simple decisions (see TODU.md §6).
+# - decisions:   thresholds for the two simple decisions (see README.md).
 
 goal_points:
   - name: home           # optional reference point
@@ -19,8 +19,8 @@ goal_points:
 
   - name: center         # arena center (go here when the match starts)
     frame_id: map
-    x: 3.5
-    y: 1.2
+    x: 2.60
+    y: 5.50
     yaw: 1.57
 
 decisions:
@@ -36,7 +36,7 @@ safety:
   # a goal still running after this many seconds is canceled and treated as a
   # failure (=> counted against the retry budget below). Must be > 0: a value
   # of 0 or less would cancel every goal immediately.
-  goal_timeout_sec: 60.0
+  goal_timeout_sec: 5.0
   # how many times one target point may be re-sent after failing (0 = never retry)
   max_retries: 2
   # wait this long before each retry
