@@ -12,7 +12,6 @@
 | `ros_ws/src/rmu_gazebo_simulator/`、`rmoss_*`、`sdformat_tools/` | 原仓库已有的仿真、接口与模型依赖 |
 | `small_gicp/` | 重定位依赖源码 |
 | `Livox-SDK2_mid360s_v1_3_1/` | MID360S SDK 源码与重建来源 |
-| `standard_robot_pp_ros2-main/` | 独立机器人/串口组件，不由 ros_ws/src 的构建自动纳入 |
 
 各依赖已经作为普通源码目录保留，无需执行原上游导航仓库的子模块初始化命令。
 
@@ -39,7 +38,7 @@ source install/setup.bash
 
 源码中的 Livox 驱动按机器架构链接其自身 `Livox-SDK2/lib/amd64/` 或 `lib/arm64/` 内的 SDK 库；这些 `.so` 是依赖，不能当成普通构建缓存删除。当前 amd64 库与所保留的 MID360S v1.3.1 SDK 构建产物一致。arm64 的 MID360S 兼容性尚未核实，部署到该架构时应先用配套 SDK 构建并核对库版本。
 
-`standard_robot_pp_ros2-main/` 的构建、串口设备与协议应按其自身 README 和既有部署准备。导航 README 中历史命令所用的 `rm_serial_driver` 是另外的包；只有目标机器实际安装它时才能执行相应命令。仓库内 `serial_driver` 依赖名不代表提供了 `rm_serial_driver` 包。通信字段说明保留在根目录 `通信规范.md`。
+导航 README 中历史命令所用的 `rm_serial_driver` 是另外的包；只有目标机器实际安装它时才能执行相应命令。仓库内 `serial_driver` 依赖名不代表提供了 `rm_serial_driver` 包。通信字段说明保留在根目录 `通信规范.md`。
 
 ## 地图与启动
 
