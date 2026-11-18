@@ -27,7 +27,6 @@ cd ~/ros_ws/src
 
 git clone https://github.com/gezp/sdformat_tools.git
 git clone https://github.com/SMBU-PolarBear-Robotics-Team/rmoss_interfaces.git
-git clone https://github.com/SMBU-PolarBear-Robotics-Team/rmoss_core.git
 git clone https://github.com/SMBU-PolarBear-Robotics-Team/rmoss_gazebo.git
 git clone https://github.com/SMBU-PolarBear-Robotics-Team/rmoss_gz_resources.git --depth=1
 git clone https://github.com/SMBU-PolarBear-Robotics-Team/rmu_gazebo_simulator.git
