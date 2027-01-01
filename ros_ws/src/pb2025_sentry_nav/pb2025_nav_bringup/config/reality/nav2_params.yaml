@@ -91,8 +91,8 @@ point_lio:
 loam_interface:
   ros__parameters:
     use_sim_time: false
-    state_estimation_topic: "aft_mapped_to_init"
-    registered_scan_topic: "cloud_registered"
+    state_estimation_topic: "aft_mapped_to_init"  # Point-LIO 估计的雷达位姿
+    registered_scan_topic: "cloud_registered"    # 已转到建图起始坐标系的点云
     odom_frame: "odom"
     base_frame: "base_footprint"
     lidar_frame: "front_mid360"
@@ -143,11 +143,12 @@ fake_vel_transform:
     input_cmd_vel_topic: "cmd_vel_nav2_result"
     output_cmd_vel_topic: "cmd_vel"
     cmd_spin_topic: "cmd_spin"
-    init_spin_speed: 0.0
+    init_spin_speed: 0.0  # 平移时额外叠加的自旋速度，单位 rad/s
     # True: 最终 cmd_vel 使用底盘系；False: 使用云台系。修改后重启导航。
     # True 时通信/电控必须按底盘系执行，不能再次按云台 yaw 旋转。
     use_chassis_velocity: True
     chassis_frame: "chassis"
+    # 接入 info_relay 时，launch 会把这个名字映射到 info_relay/gimbal_joint_state。
     gimbal_joint_state_topic: "serial/gimbal_joint_state"
     # 底盘系模式下，指令、里程计及原始关节反馈的最大有效时间，单位 s。
     state_timeout: 0.3
@@ -167,6 +168,8 @@ small_gicp_relocalization:
     max_translation_correction: 0.4
     max_rotation_correction: 0.1745329252
     auto_initialize: true
+    # 完成场地标定并准备好 <地图名>.pcd.birth.yaml 后，才开启出生位姿校验。
+    # use_known_start: false
     auto_initialize_min_scans: 5
     auto_initialize_max_translation_correction: 3.0
     auto_initialize_max_rotation_correction: 0.7853981634
@@ -175,7 +178,7 @@ small_gicp_relocalization:
     base_frame: "base_footprint"
     robot_base_frame: "gimbal_yaw"
     lidar_frame: "front_mid360"
-    # The prior_pcd_file does not need to be specified since it going to be set by defaults in launch.
+    # 启动时由 prior_pcd_file 指定本场地图。
     # prior_pcd_file: ""
 
 pointcloud_to_laserscan:

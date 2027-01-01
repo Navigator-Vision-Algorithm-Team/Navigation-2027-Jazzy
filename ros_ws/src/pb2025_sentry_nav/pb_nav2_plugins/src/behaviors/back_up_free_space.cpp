@@ -140,7 +140,7 @@ nav2_behaviors::ResultStatus BackUpFreeSpace::onRun(
     return {nav2_behaviors::Status::FAILED, BackUpAction::Result::COLLISION_AHEAD};
   }
   const double speed = std::min(static_cast<double>(std::abs(command->speed)), 1.0);
-  // Keep this direction in the costmap frame; convert it at every publish.
+  // 退让方向固定在代价地图里。每次发速度再换坐标，云台转动时也能沿原方向退。
   twist_x_ = std::cos(angle) * speed;
   twist_y_ = std::sin(angle) * speed;
   command_time_allowance_ = rclcpp::Duration(command->time_allowance);
@@ -187,6 +187,7 @@ nav2_behaviors::ResultStatus BackUpFreeSpace::onCycleUpdate()
   pose.x = body.pose.position.x;
   pose.y = body.pose.position.y;
   nav2_msgs::msg::Costmap map;
+  // 只查还没走完的这段，途中出现新障碍就停下。
   if (!fetchCostmap(map) || map.header.frame_id != global_frame_ ||
     !rayClear(map, pose, std::atan2(twist_y_, twist_x_), command_x_ - distance))
   {
@@ -225,6 +226,7 @@ float BackUpFreeSpace::findBestDirection(
       count + count) % count;
     return std::remainder(start_angle + index * step, 2.0 * M_PI);
   }
+  // 选最宽的空隙。两边一样宽时，优先往车尾方向退。
   int widest = 0;
   double best = std::numeric_limits<double>::quiet_NaN();
   double best_difference = std::numeric_limits<double>::infinity();

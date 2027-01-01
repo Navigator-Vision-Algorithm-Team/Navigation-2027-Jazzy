@@ -13,24 +13,22 @@
 #include "action_msgs/msg/goal_status_array.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "nav2_msgs/action/navigate_to_pose.hpp"
+#include "pb_nav_goal_decision/start_localization_gate.hpp"
 
-// 输入用标准通信包（std_msgs），不再依赖自定义 pb_rm_interfaces
-#include "std_msgs/msg/u_int8.hpp"
+#include "std_msgs/msg/bool.hpp"
 #include "std_msgs/msg/int32.hpp"
-
-// 仅用于"定位是否就绪"的检测（监听 tf 上是否已出现 map -> odom 变换）
+#include "std_msgs/msg/u_int8.hpp"
 #include "tf2_msgs/msg/tf_message.hpp"
 
 namespace pb_nav_goal_decision
 {
 
-// A single named point loaded from the YAML config.
 struct GoalPoint
 {
   std::string frame_id;
   double x;
   double y;
-  double yaw;  // radians
+  double yaw;  // 弧度
 };
 
 class GoalDecisionNode : public rclcpp::Node
@@ -42,80 +40,69 @@ public:
   explicit GoalDecisionNode(const rclcpp::NodeOptions & options);
 
 private:
-  // ---- config ----
   void loadConfig(const std::string & filepath);
   NavigateToPose::Goal buildGoalMsg(const std::string & point_name);
 
-  // ---- subscriptions (std_msgs, relayed by the forwarding/serial node) ----
+  // 裁判数据
   void gameProgressCallback(const std_msgs::msg::UInt8::ConstSharedPtr msg);
   void currentHpCallback(const std_msgs::msg::Int32::ConstSharedPtr msg);
   void maximumHpCallback(const std_msgs::msg::Int32::ConstSharedPtr msg);
   void recomputeHpLow();
 
-  // ---- decision core ----
-  void onConditionsChanged();   // (re)evaluate FSM based on current conditions
+  // 比赛阶段、血量或控制权变化时重新选点。
+  void onConditionsChanged();
   void sendGoal(const std::string & point_name);
   void cancelCurrentGoal();
 
-  // ---- action client callbacks ----
   void goalResponseCallback(GoalHandle::SharedPtr goal_handle, const std::string & point_name);
   void resultCallback(const GoalHandle::WrappedResult & result, const std::string & point_name);
 
-  // ---- arbitration: goals sent by other clients (RViz / joystick) ----
+  // 人工接管与超时重试
   void goalStatusCallback(const action_msgs::msg::GoalStatusArray::ConstSharedPtr msg);
 
-  // ---- readiness & watchdog (server / localization / timeout / retry) ----
   void watchdogTimerCallback();
   bool canSendGoals() const;
   void scheduleRetry(const std::string & point_name);
 
-  // ---- localization readiness: look for `map -> odom` on the tf topics ----
+  // TF 和出生位姿校验分开看，方便逐项联调。
   void tfCallback(const tf2_msgs::msg::TFMessage::ConstSharedPtr msg);
+  void verifiedStartCallback(
+    const std_msgs::msg::Bool::ConstSharedPtr msg, const rclcpp::MessageInfo & info);
 
-  // subscriptions
   rclcpp::Subscription<std_msgs::msg::UInt8>::SharedPtr game_progress_sub_;
   rclcpp::Subscription<std_msgs::msg::Int32>::SharedPtr current_hp_sub_;
   rclcpp::Subscription<std_msgs::msg::Int32>::SharedPtr maximum_hp_sub_;
-  // <action>/_action/status -- the only way to see goals sent by OTHER clients
   rclcpp::Subscription<action_msgs::msg::GoalStatusArray>::SharedPtr goal_status_sub_;
 
-  // localization readiness: relative names => resolve to <namespace>/tf(_static),
-  // i.e. exactly where the relocalization node broadcasts `map -> odom`.
   rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_sub_;
   rclcpp::Subscription<tf2_msgs::msg::TFMessage>::SharedPtr tf_static_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr verified_start_sub_;
 
-  // action client to Nav2 bt_navigator
   rclcpp_action::Client<NavigateToPose>::SharedPtr action_client_;
   GoalHandle::SharedPtr current_goal_handle_;
 
-  // watchdog timer (2 Hz): server / localization / timeout / retry / resume
   rclcpp::TimerBase::SharedPtr watchdog_timer_;
 
-  // ---- config data ----
   std::unordered_map<std::string, GoalPoint> goal_points_;
-  int game_start_progress_threshold_;  // game_progress >= this => game started
-  int hp_return_threshold_;           // percent of maximum_hp
+  int game_start_progress_threshold_;  // 沿用旧参数名，实际判断阶段是否相等。
+  int hp_return_threshold_;  // 满血的百分比
 
-  // ---- config: safety / robustness ----
-  double goal_timeout_sec_;           // a single goal longer than this is canceled
-  int max_retries_;                   // retries allowed for one target point
-  double retry_delay_sec_;            // wait before a retry
+  double goal_timeout_sec_;
+  int max_retries_;
+  double retry_delay_sec_;
 
-  // ---- config: arbitration with manual goal sources ----
-  bool use_arbitration_;              // stand by while another client owns the action
-  double arbitration_resume_delay_sec_;  // quiet time before resuming after a manual goal
-  double arbitration_status_stale_sec_;  // no status updates => assume action is free
+  bool use_arbitration_;
+  double arbitration_resume_delay_sec_;
+  double arbitration_status_stale_sec_;
 
-  // ---- config: localization readiness ----
-  bool check_localization_;           // gate goals on map->odom being available
+  bool check_localization_;
+  bool require_verified_start_{false};
   std::string localization_map_frame_;
   std::string localization_odom_frame_;
 
-  // ---- latest referee values (from std_msgs topics) ----
   int current_hp_{0};
   int maximum_hp_{0};
 
-  // ---- runtime state ----
   enum class State
   {
     WAIT_GAME_START,
@@ -129,26 +116,25 @@ private:
   bool hp_low_;
   std::string current_goal_name_;
   bool goal_active_;
+  std::uint64_t goal_request_id_{0};
   bool server_ready_;
 
-  // ---- runtime: readiness / arbitration ----
   bool localization_ready_{false};
-  bool external_goal_active_{false};      // a manual/external goal owns the action
-  rclcpp::Time last_external_seen_;       // last time an external goal was seen active
-  rclcpp::Time last_status_msg_time_;     // last time the action status was received
+  StartLocalizationGate verified_start_;
+  bool external_goal_active_{false};
+  rclcpp::Time last_external_seen_;    // 上一次看到外部目标在执行
+  rclcpp::Time last_status_msg_time_;  // 上一次收到任意 Action 状态
 
-  // ---- runtime: own goal identity (to tell our goals from other clients') ----
   std::array<uint8_t, 16> own_goal_uuid_{};
   bool has_own_goal_uuid_{false};
 
-  // ---- runtime: timeout & retry ----
   rclcpp::Time goal_start_time_;
   bool goal_start_time_valid_{false};
   bool cancel_by_timeout_{false};
-  rclcpp::Time timeout_cancel_issued_;  // when the timeout cancel was requested
+  rclcpp::Time timeout_cancel_issued_;
   int retry_count_{0};
   bool retry_pending_{false};
-  bool goal_given_up_{false};  // retry budget exhausted for the current state
+  bool goal_given_up_{false};  // 本轮重试次数已用完，等下一次状态变化。
   std::string retry_point_;
   rclcpp::Time retry_at_;
 };

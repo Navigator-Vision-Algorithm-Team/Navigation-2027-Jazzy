@@ -17,21 +17,19 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
-from launch.conditions import IfCondition
+from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, TextSubstitution
-from launch_ros.actions import Node
+from launch_ros.actions import Node, SetRemap
 from launch_ros.descriptions import ParameterFile
 from nav2_common.launch import RewrittenYaml
 
 
 def generate_launch_description():
-    # Get the launch directory
     bringup_dir = get_package_share_directory("pb2025_nav_bringup")
     launch_dir = os.path.join(bringup_dir, "launch")
 
-    # Create the launch configuration variables
     namespace = LaunchConfiguration("namespace")
     slam = LaunchConfiguration("slam")
     world = LaunchConfiguration("world")
@@ -46,8 +44,9 @@ def generate_launch_description():
     use_robot_state_pub = LaunchConfiguration("use_robot_state_pub")
     use_rviz = LaunchConfiguration("use_rviz")
     use_goal_decision = LaunchConfiguration("use_goal_decision")
+    use_info_relay_bridge = LaunchConfiguration("use_info_relay_bridge")
+    enable_info_relay_motion = LaunchConfiguration("enable_info_relay_motion")
 
-    # Declare the launch arguments
     declare_namespace_cmd = DeclareLaunchArgument(
         "namespace",
         default_value="red_standard_robot1",
@@ -63,7 +62,7 @@ def generate_launch_description():
     declare_world_cmd = DeclareLaunchArgument(
         "world",
         default_value="rmul_2024",
-        description="Select world: 'rmul_2024' or 'rmuc_2024' (map file share the same name as the this parameter)",
+        description="Map name used to resolve the default YAML and PCD paths",
     )
 
     declare_map_yaml_cmd = DeclareLaunchArgument(
@@ -137,7 +136,19 @@ def generate_launch_description():
     declare_use_goal_decision_cmd = DeclareLaunchArgument(
         "use_goal_decision",
         default_value="False",
-        description="Whether to start the automatic goal decision node",
+        description="Start automatic goal decision when the info_relay bridge is off",
+    )
+
+    # 先开反馈就能看大 yaw 和 TF。需要底盘执行时，再开速度转发。
+    declare_info_relay_bridge_cmd = DeclareLaunchArgument(
+        "use_info_relay_bridge",
+        default_value="False",
+        description="Use info_relay feedback for navigation TF and communication checks",
+    )
+    declare_info_relay_motion_cmd = DeclareLaunchArgument(
+        "enable_info_relay_motion",
+        default_value="False",
+        description="Forward chassis cmd_vel through the bridge and disable joystick teleop",
     )
 
     configured_params = ParameterFile(
@@ -154,7 +165,7 @@ def generate_launch_description():
         PythonLaunchDescriptionSource(
             os.path.join(launch_dir, "robot_state_publisher_launch.py")
         ),
-        # NOTE: This startup file is only used when the navigation module is standalone
+        # 车上已有模型发布器时，避免再发一套 TF。
         condition=IfCondition(use_robot_state_pub),
         launch_arguments={
             "namespace": namespace,
@@ -196,8 +207,10 @@ def generate_launch_description():
         }.items(),
     )
 
+    # 开启速度转发后，让导航独占这一路速度输入。
     joy_teleop_cmd = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(launch_dir, "joy_teleop_launch.py")),
+        condition=UnlessCondition(enable_info_relay_motion),
         launch_arguments={
             "namespace": namespace,
             "use_sim_time": use_sim_time,
@@ -205,11 +218,7 @@ def generate_launch_description():
         }.items(),
     )
 
-    # Automatic goal decision node.
-    # Runs in the same namespace as the nav2 stack so that the relative names
-    # `navigate_to_pose` (action) and `referee/*` (topics) resolve correctly.
-    # It is a plain, separate process on purpose: keeping it out of the nav2
-    # component container isolates its failures from the navigation stack.
+    # 决策单独运行，和 Nav2 共用命名空间，方便找到同一个 navigate_to_pose。
     goal_decision_node = Node(
         condition=IfCondition(use_goal_decision),
         package="pb_nav_goal_decision",
@@ -220,9 +229,18 @@ def generate_launch_description():
         parameters=[{"use_sim_time": use_sim_time}],
     )
 
+    info_relay_bridge = Node(
+        condition=IfCondition(use_info_relay_bridge),
+        package="pb_info_relay_bridge",
+        executable="info_relay_bridge",
+        name="info_relay_bridge",
+        namespace=namespace,
+        output="screen",
+        parameters=[{"enable_motion": enable_info_relay_motion}],
+    )
+
     ld = LaunchDescription()
 
-    # Declare the launch options
     ld.add_action(declare_namespace_cmd)
     ld.add_action(declare_slam_cmd)
     ld.add_action(declare_world_cmd)
@@ -237,12 +255,31 @@ def generate_launch_description():
     ld.add_action(declare_use_rviz_cmd)
     ld.add_action(declare_use_respawn_cmd)
     ld.add_action(declare_use_goal_decision_cmd)
+    ld.add_action(declare_info_relay_bridge_cmd)
+    ld.add_action(declare_info_relay_motion_cmd)
 
-    # Add the actions to launch all of the navigation nodes
-    ld.add_action(start_robot_state_publisher_cmd)
-    ld.add_action(start_livox_ros_driver2_node)
-    ld.add_action(bringup_cmd)
-    ld.add_action(goal_decision_node)
+    # 模型和速度变换要读同一份大 yaw。重映射只在这个组内生效。
+    ld.add_action(
+        GroupAction(
+            actions=[
+                SetRemap(
+                    "serial/gimbal_joint_state",
+                    "info_relay/gimbal_joint_state",
+                    condition=IfCondition(use_info_relay_bridge),
+                ),
+                start_robot_state_publisher_cmd,
+                start_livox_ros_driver2_node,
+                bringup_cmd,
+            ]
+        )
+    )
+    # schema 3 的裁判数据可能来自缓存，桥接模式下由操作员手动发 Goal。
+    ld.add_action(
+        GroupAction(
+            actions=[goal_decision_node], condition=UnlessCondition(use_info_relay_bridge)
+        )
+    )
+    ld.add_action(info_relay_bridge)
     ld.add_action(joy_teleop_cmd)
     ld.add_action(rviz_cmd)
 

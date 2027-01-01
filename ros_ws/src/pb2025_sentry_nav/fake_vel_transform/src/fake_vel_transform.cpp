@@ -19,6 +19,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 #include "rcl_interfaces/msg/parameter_descriptor.hpp"
 #include "tf2/utils.hpp"
@@ -62,7 +63,7 @@ FakeVelTransform::FakeVelTransform(const rclcpp::NodeOptions & options)
   this->get_parameter("output_cmd_vel_topic", output_cmd_vel_topic_);
   this->get_parameter("init_spin_speed", spin_speed_);
 
-  // Coordinate contracts are selected at startup, never changed during motion.
+  // 速度坐标系在启动时选定，通信和电控也要按同一约定解读。
   rcl_interfaces::msg::ParameterDescriptor startup_only;
   startup_only.read_only = true;
   use_chassis_velocity_ = this->declare_parameter<bool>(
@@ -77,7 +78,7 @@ FakeVelTransform::FakeVelTransform(const rclcpp::NodeOptions & options)
 
   if (use_chassis_velocity_) {
     tf_buffer_ = std::make_unique<tf2_ros::Buffer>(this->get_clock());
-    // A separate TF receiver can fill the buffer during the bounded lookup wait.
+    // 查 TF 时回调会短暂等待，单独的线程负责接收新变换。
     tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_, this, true);
     joint_state_sub_ = this->create_subscription<sensor_msgs::msg::JointState>(
       joint_topic, rclcpp::SensorDataQoS(),
@@ -106,14 +107,13 @@ FakeVelTransform::FakeVelTransform(const rclcpp::NodeOptions & options)
   local_plan_sub_filter_.registerCallback(
     std::bind(&FakeVelTransform::localPlanCallback, this, std::placeholders::_1));
 
-  // Twist has no header. Pair the stamped local plan with odometry to obtain
-  // the heading used to rotate the controller command.
+  // Twist 没有时间戳，用局部路径配对里程计，取控制器计算速度时的朝向。
   sync_ = std::make_unique<message_filters::Synchronizer<SyncPolicy>>(
     SyncPolicy(100), odom_sub_filter_, local_plan_sub_filter_);
   sync_->registerCallback(
     std::bind(&FakeVelTransform::syncCallback, this, std::placeholders::_1, std::placeholders::_2));
 
-  // 50Hz Timer to send transform from `robot_base_frame` to `fake_robot_base_frame`
+  // 每 20 ms 更新虚拟车体坐标系，同时检查速度和反馈是否过期。
   timer_ = this->create_wall_timer(
     std::chrono::milliseconds(20), std::bind(&FakeVelTransform::publishTransform, this));
 }
@@ -156,9 +156,9 @@ void FakeVelTransform::odometryCallback(const nav_msgs::msg::Odometry::ConstShar
   std::lock_guard<std::mutex> lock(cmd_vel_mutex_);
   if (!validOrientation(msg->pose.pose.orientation)) {
     current_odometry_ = msg;
-    return;  // Invalidate motion without broadcasting an invalid fake-frame rotation.
+    return;  // 保留异常样本让速度检查拦住它，TF 继续用上次有效的朝向。
   }
-  // NOTE: Haven't synced with local_plan
+  // 没有局部路径时，退让等动作仍然需要最新朝向。
   if ((rclcpp::Clock().now() - last_controller_activate_time_).seconds() > CONTROLLER_TIMEOUT) {
     current_robot_base_angle_ = tf2::getYaw(msg->pose.pose.orientation);
     current_odometry_ = msg;
@@ -174,7 +174,7 @@ void FakeVelTransform::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr
   if (
     is_zero_vel ||
     (rclcpp::Clock().now() - last_controller_activate_time_).seconds() > CONTROLLER_TIMEOUT) {
-    // If received velocity cannot be synchronized, publish it directly
+    // 零速立即发，顺手清掉还在等同步的上一条速度。
     latest_cmd_vel_.reset();
     publishVelocity(msg);
   } else {
@@ -185,7 +185,6 @@ void FakeVelTransform::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr
 void FakeVelTransform::localPlanCallback(const nav_msgs::msg::Path::ConstSharedPtr & /*msg*/)
 {
   std::lock_guard<std::mutex> lock(cmd_vel_mutex_);
-  // Consider nav2_controller_server is activated when receiving local_plan
   last_controller_activate_time_ = rclcpp::Clock().now();
 }
 
@@ -194,14 +193,10 @@ void FakeVelTransform::syncCallback(
   const nav_msgs::msg::Path::ConstSharedPtr & /*local_plan_msg*/)
 {
   std::lock_guard<std::mutex> lock(cmd_vel_mutex_);
-  geometry_msgs::msg::Twist::SharedPtr current_cmd_vel;
-  {
-    if (!latest_cmd_vel_) {
-      return;
-    }
-    current_cmd_vel = latest_cmd_vel_;
-    latest_cmd_vel_.reset();
+  if (!latest_cmd_vel_) {
+    return;
   }
+  auto current_cmd_vel = std::move(latest_cmd_vel_);
 
   current_odometry_ = odom_msg;
   if (validOrientation(odom_msg->pose.pose.orientation)) {
@@ -259,11 +254,11 @@ void FakeVelTransform::publishVelocity(const geometry_msgs::msg::Twist::SharedPt
     valid = hasFreshState();
     if (valid) {
       try {
-        // Match joint yaw to the lidar pose timestamp, never mix old pose and latest yaw.
+        // 云台转得快时，拿最新关节角去配旧里程计会让车跑偏。
         const rclcpp::Time stamp(
           current_odometry_->header.stamp, get_clock()->get_clock_type());
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(20);
-        // Bound waiting with wall time even when a simulation /clock is paused.
+        // 用单调时钟计时，仿真暂停时也能按时结束等待。
         while (rclcpp::ok() && std::chrono::steady_clock::now() < deadline &&
           !tf_buffer_->canTransform(
             chassis_frame_, robot_base_frame_, stamp, rclcpp::Duration::from_seconds(0.0)))
@@ -272,6 +267,7 @@ void FakeVelTransform::publishVelocity(const geometry_msgs::msg::Twist::SharedPt
         }
         const auto relative = tf_buffer_->lookupTransform(
           chassis_frame_, robot_base_frame_, stamp, rclcpp::Duration::from_seconds(0.0));
+        // 底盘朝向 = 大 yaw 在 odom 中的朝向 − 大 yaw 相对底盘的角度。
         output_angle -= tf2::getYaw(relative.transform.rotation);
         valid = std::isfinite(output_angle) && hasFreshState();
       } catch (const tf2::TransformException & ex) {
@@ -287,8 +283,7 @@ void FakeVelTransform::publishVelocity(const geometry_msgs::msg::Twist::SharedPt
     }
   }
   if (valid && !zero) {
-    // Planar rotation: chassis and gimbal_yaw share an XY control point in this model.
-    // angular.z remains a chassis rotation demand, independent of joint speed.
+    // 只旋转平面速度。角速度是底盘自己的转速指令。
     out = transformVelocity(twist, output_angle);
   }
   velocity_active_ = valid && !zero;

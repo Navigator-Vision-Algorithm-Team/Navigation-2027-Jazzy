@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
@@ -30,6 +31,9 @@
 #include "small_gicp/pcl/pcl_point.hpp"
 #include "small_gicp/registration/reduction_omp.hpp"
 #include "small_gicp/registration/registration.hpp"
+#include "small_gicp_relocalization/birth_map.hpp"
+#include "small_gicp_relocalization/startup_quality.hpp"
+#include "std_msgs/msg/bool.hpp"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_broadcaster.h"
 #include "tf2_ros/transform_listener.h"
@@ -43,6 +47,13 @@ public:
   explicit SmallGicpRelocalizationNode(const rclcpp::NodeOptions & options);
 
 private:
+  using CovCloud = pcl::PointCloud<pcl::PointCovariance>;
+  using CovTree = small_gicp::KdTree<CovCloud>;
+
+  void configureKnownStart();
+  void prepareStructureTarget();
+  void verifyBirth(const pcl::PointCloud<pcl::PointXYZ> & cloud, const rclcpp::Time & stamp);
+  void publishReadiness();
   void registeredPcdCallback(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
   void loadGlobalMap(const std::string & file_name);
   void performRegistration();
@@ -68,6 +79,19 @@ private:
   double auto_initialize_max_translation_correction_;
   double auto_initialize_max_rotation_correction_;
 
+  std::optional<BirthMap> birth_map_;
+  std::optional<Eigen::Isometry3d> birth_seed_;
+  StartupQualityLimits birth_limits_;
+  std::optional<StartupQuality> birth_quality_;
+  double birth_pair_distance_;
+  int min_structure_inliers_;
+  std::int64_t accepted_stamp_ns_{0};
+  std::int64_t last_birth_batch_ns_{0};
+  CovCloud::Ptr structure_target_;
+  std::shared_ptr<CovTree> structure_tree_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr ready_pub_;
+  rclcpp::TimerBase::SharedPtr ready_timer_;
+
   std::string map_frame_;
   std::string odom_frame_;
   std::string prior_pcd_file_;
@@ -85,13 +109,11 @@ private:
   std::mutex state_mutex_;
 
   pcl::PointCloud<pcl::PointXYZ>::Ptr global_map_;
-  pcl::PointCloud<pcl::PointXYZ>::Ptr registered_scan_;
   pcl::PointCloud<pcl::PointXYZ>::Ptr accumulated_cloud_;
-  pcl::PointCloud<pcl::PointCovariance>::Ptr target_;
-  pcl::PointCloud<pcl::PointCovariance>::Ptr source_;
+  CovCloud::Ptr target_;
+  CovCloud::Ptr source_;
 
-  std::shared_ptr<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>> target_tree_;
-  std::shared_ptr<small_gicp::KdTree<pcl::PointCloud<pcl::PointCovariance>>> source_tree_;
+  std::shared_ptr<CovTree> target_tree_;
   std::shared_ptr<
     small_gicp::Registration<small_gicp::GICPFactor, small_gicp::ParallelReductionOMP>>
     register_;

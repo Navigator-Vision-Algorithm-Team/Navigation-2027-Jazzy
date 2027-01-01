@@ -1,70 +1,43 @@
-# Goal decision node configuration
-#
-# - goal_points: named points the FSM navigates to. Coordinates are explicit
-#   (map frame) so that changing the map only requires editing this file.
-# - decisions:   thresholds for the two simple decisions (see README.md).
+# 换场地先核对下面的点位。x、y 用米，yaw 用弧度，坐标都在 map 下。
 
 goal_points:
-  - name: home           # optional reference point
+  - name: home           # 备用参考点
     frame_id: map
     x: 0.0
     y: 0.0
     yaw: 0.0
 
-  - name: spawn          # birth / healing point (return here when HP is low)
+  - name: spawn          # 低血量时回这里补给
     frame_id: map
     x: 0.5
     y: 0.0
     yaw: 0.0
 
-  - name: center         # arena center (go here when the match starts)
+  - name: center         # 开赛后前往的占点位置
     frame_id: map
     x: 2.60
     y: 5.50
     yaw: 1.57
 
 decisions:
-  # game_progress >= this value is treated as "match started"
+  # 只在阶段 4 发自动目标，阶段 5 已经结算。
   game_start_progress_threshold: 4
-  # return to spawn when current_hp <= maximum_hp * hp_return_threshold / 100
+  # 血量降到满血的这个百分比时返航。
   hp_return_threshold: 30
 
-# ---------------------------------------------------------------------------
-# safety: failure handling for a single navigation goal
-# ---------------------------------------------------------------------------
 safety:
-  # a goal still running after this many seconds is canceled and treated as a
-  # failure (=> counted against the retry budget below). Must be > 0: a value
-  # of 0 or less would cancel every goal immediately.
-  goal_timeout_sec: 5.0
-  # how many times one target point may be re-sent after failing (0 = never retry)
-  max_retries: 2
-  # wait this long before each retry
-  retry_delay_sec: 3.0
+  goal_timeout_sec: 5.0  # 从 Nav2 接受目标开始算，超时就取消。要留够绕障时间。
+  max_retries: 2         # 同一目标失败后最多重发几次
+  retry_delay_sec: 3.0   # 两次尝试之间等多久，单位秒
 
-# ---------------------------------------------------------------------------
-# arbitration: manual goal sources share the same navigate_to_pose action
-#   priority:  RViz manual goal  >  this decision node  >  joystick
-# While ANY other client's goal is active on the action we stand by, and we
-# resume automatically once the action has been quiet again.
-# ---------------------------------------------------------------------------
 arbitration:
-  enable: true
-  # how long the action must be free (no external goal) before we resume.
-  # Must be longer than the joystick's re-send period (~0.25 s) to avoid
-  # fighting over the action between two of its goals.
-  resume_delay_sec: 1.0
-  # if the action status topic goes silent for this long while an external goal
-  # was seen, assume that client is gone and resume anyway.
-  status_stale_sec: 3.0
+  enable: true           # RViz 或手柄发目标时，自动决策先让开
+  resume_delay_sec: 1.0  # 手动目标结束后再等一会儿，避开手柄连发的间隙
+  status_stale_sec: 3.0  # Action 状态中断这么多秒后恢复决策
 
-# ---------------------------------------------------------------------------
-# localization: don't send goals before relocalization has produced map -> odom
-# (otherwise Nav2 rejects/aborts them). The transform is sniffed from the
-# <namespace>/tf and <namespace>/tf_static topics, so this node must run in the
-# same namespace as the navigation stack.
-# ---------------------------------------------------------------------------
 localization:
-  check_ready: true
+  check_ready: true  # 先等 map → odom 出现
+  # 场地标定完成、定位端开启 use_known_start 后再开。首个自动目标要等定位通过。
+  require_verified_start: false
   map_frame: map
   odom_frame: odom

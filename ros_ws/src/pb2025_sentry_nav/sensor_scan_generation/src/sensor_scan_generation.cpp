@@ -69,12 +69,14 @@ void SensorScanGenerationNode::laserCloudAndOdometryHandler(
   tf2::Transform tf_odom_to_lidar;
 
   tf2::fromMsg(odometry_msg->pose.pose, tf_odom_to_lidar);
+  // 雷达跟着大 yaw 走，计算底盘位置时要用这帧点云对应的关节角。
   tf_lidar_to_robot_base_ = getTransform(lidar_frame_, robot_base_frame_, pcd_msg->header.stamp);
   tf_lidar_to_chassis = getTransform(lidar_frame_, base_frame_, pcd_msg->header.stamp);
 
   tf_odom_to_chassis = tf_odom_to_lidar * tf_lidar_to_chassis;
   tf_odom_to_robot_base = tf_odom_to_lidar * tf_lidar_to_robot_base_;
 
+  // TF 给出底盘位置，odometry 则保留导航用的大 yaw 位姿。
   publishTransform(
     tf_odom_to_chassis, odometry_msg->header.frame_id, base_frame_, pcd_msg->header.stamp);
   publishOdometry(
@@ -136,6 +138,7 @@ void SensorScanGenerationNode::publishOdometry(
     1e-9;
 
   if (dt > 0) {
+    // 这里直接对 odom 下的位置做差，线速度仍沿 odom 的坐标轴。
     const auto linear_velocity = (transform.getOrigin() - previous_transform.getOrigin()) / dt;
 
     const tf2::Quaternion q_diff =

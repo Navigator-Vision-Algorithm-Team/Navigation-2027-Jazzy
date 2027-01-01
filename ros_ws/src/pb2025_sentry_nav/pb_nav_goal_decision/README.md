@@ -1,42 +1,22 @@
 # pb_nav_goal_decision — 自动目标决策节点
 
-> 哨兵导航栈中的"决策层"：把 **裁判系统的状态** 翻译成 **Nav2 的导航目标**，让机器人按规则自动跑点，
-> 取代人工/脚本发点（`to_center.sh` / `to_home.sh` 那类做法）。
+比赛开始后去中心，血量低时回出生点。节点只负责选点，路线和速度交给 Nav2。点位、血量阈值和重试次数都在 [goal_decision_params.yaml](config/goal_decision_params.yaml) 里。
 
----
+实车主入口默认关闭自动决策。开启 `use_info_relay_bridge` 时，裁判缓存只供联调，主入口跳过本节点。当前手动发点流程见[实车运行说明](../../../../docs/实车运行说明.md)。
 
-## 一、包的作用
-
-**一句话**：订阅几个简单的裁判状态信号，按有限状态机（FSM）决定"下一个该去哪"，通过
-`navigate_to_pose` action 下发给 Nav2，并依据执行结果继续推进状态。
-
-**它做什么**
-- 读取配置文件中预定义的**明确坐标点**（不随机采样）。
-- 监听裁判输入信号，判断"游戏是否开始""血量是否过低"。
-- 据此选择目标点，调用 Nav2 的 `navigate_to_pose` action 下发。
-- 接收 action 结果（成功/失败/取消），更新状态，形成闭环。
-
-**它不做什么**
-- ❌ 不做路径规划、不做速度控制（那是 Nav2 planner/controller 的事）。
-- ❌ 不读串口、不解析裁判协议（那是"转发节点"的事）。
-- ❌ 不做目标点的实时动态生成（点位来自配置文件）。
-
-**在整条链路中的位置**
-```
-裁判系统 → 控制硬件(MCU) → 串口 → 转发节点 → ROS(标准消息) → 【本节点】 → navigate_to_pose action → Nav2 → 底盘
-                                          ↑ 输入                       ↑ 输出
-```
+## 一、输入与输出
 
 ### 1.1 接口一览
 
 | 方向 | 名称（相对名） | 类型 | 说明 |
 |---|---|---|---|
-| 输入 | `referee/game_progress` | `std_msgs/msg/UInt8` | 赛制进度，`>=` 阈值视为"比赛开始" |
+| 输入 | `referee/game_progress` | `std_msgs/msg/UInt8` | 实时比赛阶段。仅比赛阶段 4 放行，阶段 5 取消自动目标 |
 | 输入 | `referee/current_hp` | `std_msgs/msg/Int32` | 当前血量 |
 | 输入 | `referee/maximum_hp` | `std_msgs/msg/Int32` | 满血值（用于算百分比阈值） |
 | 输出 | `navigate_to_pose` | `nav2_msgs/action/NavigateToPose` | 作为 **action client** 向 Nav2 下发目标 |
 | 观测 | `navigate_to_pose/_action/status` | `action_msgs/msg/GoalStatusArray` | action 自身的状态话题：用它识别**别的客户端**（RViz / 手柄）发的目标，做优先级仲裁 |
-| 观测 | `tf` / `tf_static` | `tf2_msgs/msg/TFMessage` | 只扫 `map -> odom` 是否出现，作为"定位已就绪"的判据 |
+| 观测 | `tf` / `tf_static` | `tf2_msgs/msg/TFMessage` | 检查 `map -> odom` 是否已经出现 |
+| 输入（可选） | `localization/ready` | `std_msgs/msg/Bool` | 固定出生位姿的配准验证结果，可靠、易失，队列深度 1 |
 
 > **接口原则**：输入**只用标准 ROS 消息**（`std_msgs`），不引入 `pb_rm_interfaces` 等自定义 msg 包。
 > 转发节点负责"拆包"成标准消息话题，本节点只订阅标准消息。
@@ -60,7 +40,7 @@
 
 | 条件量 | 计算式 | 更新时机 |
 |---|---|---|
-| `game_started_` | `game_progress >= game_start_progress_threshold_` | 收到 `referee/game_progress` 且结果变化时 |
+| `game_started_` | `game_progress == game_start_progress_threshold_` | 收到 `referee/game_progress` 且结果变化时 |
 | `hp_low_` | `maximum_hp > 0 && current_hp <= maximum_hp * hp_return_threshold_ / 100` | 收到 `current_hp` 或 `maximum_hp` 任一，重新计算 |
 
 > `maximum_hp == 0` 时强制 `hp_low_ = false`，避免"还没收到满血值"被误判成低血量。
@@ -82,12 +62,12 @@
 
 | # | 当前状态 | 条件 | 动作 | 次态 |
 |---|---|---|---|---|
-| T1 | `WAIT_GAME_START` | `game_started_` | `sendGoal("center")` | `GOING_CENTER` |
+| T1 | `WAIT_GAME_START` | `game_started_` | 通常去中心。启用出生校验且此时已低血量，直接回补给点 | `GOING_CENTER` 或 `GOING_SPAWN` |
 | T2 | `GOING_CENTER` / `AT_CENTER` | `hp_low_` | `cancelCurrentGoal()` → `sendGoal("spawn")` | `GOING_SPAWN` |
 | T3 | `GOING_SPAWN` / `AT_SPAWN` | `game_started_ && !hp_low_` | `sendGoal("center")` | `GOING_CENTER` |
 | T4 | `GOING_CENTER` / `GOING_SPAWN` | **无在飞目标**（`!goal_active_`，即被人工抢占/结果丢失） | 补发该状态对应的点位 | 不变 |
 
-> T1–T3 是**业务转移**，T4 是**自愈规则**：它保证"只要状态说在去某点，就一定有一个目标在飞"。
+> 离开比赛阶段时，取消本节点发出的目标，清空重试，回到 `WAIT_GAME_START`。
 > T4 受 `retry_pending_` 与 `goal_given_up_` 约束，因此不会变成无限重发。
 
 ```
@@ -112,18 +92,19 @@
 
 随后立即调用 `onConditionsChanged()` 复判，使闭环能自动继续。
 
-### 2.4bis 发送门控（gate）
+### 发送自动目标前的检查
 
 任何目标都只能在 `canSendGoals()` 为真时才能下发，否则 `onConditionsChanged()` 直接返回：
 
 | 门控条件 | 不满足时的行为 | 由谁解除 |
 |---|---|---|
+| `game_started_` 为真 | 取消当前自动目标，清空重试 | 收到比赛进行中的阶段值 |
 | `server_ready_`：`navigate_to_pose` action server 已就绪 | 不发目标 | 看门狗（2 Hz 轮询 `action_server_is_ready()`） |
 | `localization_ready_`：tf 上已出现 `map -> odom` | 不发目标（否则 Nav2 会拒绝/中止） | `tfCallback` 解析到该变换即置位 |
+| 启用 `require_verified_start` 时，首个自动目标还需定位验证通过 | 记录已收到的开赛和血量，等待有效心跳 | 定位节点发来最近 2 秒内的 `true` |
 | `!external_goal_active_`：没有别的客户端在占用该 action | 不发目标（让位给人工） | 看门狗在 action "安静"够久后清除 |
 
-> 门控是**正交于状态机**的：它不改变 `state_`，只决定"现在能不能发"。三者任一满足后都会回调
-> `onConditionsChanged()` 让 FSM 立刻继续（无需等待下一次条件变化）。
+每个条件满足时，决策节点都会重新检查其余条件。开赛消息即使先到，只要比赛状态仍为进行中，定位和 Nav2 就绪后即可发送目标。
 
 ### 2.5 设计规范（写代码/扩展时必须遵守）
 
@@ -224,7 +205,7 @@ goal_points:                     # 预定义坐标点列表（决策时按 name 
     yaw: 0.0                     #   朝向（弧度），缺省 0.0；代码内部转四元数
 
 decisions:                       # 决策阈值
-  game_start_progress_threshold: 4   # game_progress >= 此值 => 视为比赛开始（缺省 4）
+  game_start_progress_threshold: 4   # 只有此阶段允许自动 Goal
   hp_return_threshold: 30            # current_hp <= maximum_hp * 30% => 返回出生点（缺省 30，百分比）
 
 safety:                          # 单个目标的失败处理
@@ -239,6 +220,7 @@ arbitration:                     # 与人工目标（RViz / 手柄）的优先�
 
 localization:                    # 定位就绪门控
   check_ready: true              # 未出现 map -> odom 前不发目标
+  require_verified_start: false  # 场地出生位姿标定并验证后再开启
   map_frame: map                 # 该变换的父坐标系
   odom_frame: odom               # 该变换的子坐标系
 ```
@@ -252,8 +234,9 @@ localization:                    # 定位就绪门控
 | `safety.retry_delay_sec` | 重试间隔 | 调大 → 给 Nav2 更多恢复时间，但恢复更慢 |
 | `arbitration.resume_delay_sec` | 人工目标结束后多久接回 | **必须 > 手柄连发间隔（0.25 s）**，否则会和手柄抢 action |
 | `arbitration.status_stale_sec` | 状态话题静默多久算"对方消失" | 调大 → 更保守（宁可多等也不抢） |
-| `arbitration.enable` | 是否启用仲裁 | 调试时可关掉，让决策节点无条件发目标 |
+| `arbitration.enable` | 是否启用仲裁 | 关闭后不再等待人工目标结束，比赛和定位条件仍生效 |
 | `localization.check_ready` | 是否校验定位就绪 | 若 tf 不在同一命名空间导致一直不就绪，可临时关掉排查 |
+| `localization.require_verified_start` | 第一个自动 Goal 被 Nav2 接受前，要求有效配准心跳 | 默认关闭。开启前需配置定位端并验证其输出 |
 
 | 字段 | 作用 | 缺省 |
 |---|---|---|
@@ -261,7 +244,7 @@ localization:                    # 定位就绪门控
 | `goal_points[].frame_id` | 目标点坐标系（应为 `map`） | `map` |
 | `goal_points[].x` / `.y` | 平面坐标（米） | `0.0` |
 | `goal_points[].yaw` | 朝向（弧度），`0` 表示朝 +X | `0.0` |
-| `decisions.game_start_progress_threshold` | "比赛开始"判定阈值 | `4` |
+| `decisions.game_start_progress_threshold` | 允许自动发点的比赛阶段值 | `4` |
 | `decisions.hp_return_threshold` | 返航血量阈值（满血百分比） | `30` |
 
 ### 3.2 必需点位与校验
@@ -286,52 +269,42 @@ localization:                    # 定位就绪门控
 
 ## 四、编译与启动
 
-### 4.1 编译
+### 4.1 单独编译
 
 ```bash
-cd ros_ws
-colcon build --paths src/pb2025_sentry_nav/pb_nav_goal_decision \
-             --cmake-args -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+source /opt/ros/jazzy/setup.bash
+cd /home/ubuntu/Navigation-2027/ros_ws
+colcon build --packages-select pb_nav_goal_decision --symlink-install
+source install/setup.bash
 ```
 
-> 本仓库实测：`colcon build` 会被工作区内与新版发行版 API 不兼容的**无关旧包**（如 `fake_vel_transform`
-> 引用 `message_filters/subscriber.h`）阻断，故用 `--paths <包目录>` 只编本包。
+### 4.2 独立调试
 
-### 4.2 独立启动（调试用）
+先确认有一路实时 `referee/*` 输入，且当前导航没有启动过决策节点。
 
 ```bash
 ros2 launch pb_nav_goal_decision goal_decision_launch.py
 ```
-该 launch 里 `namespace='red_standard_robot1'` **已默认开启且不建议去掉**：本节点的 action、
-referee 输入与 `tf` 观测**全部使用相对名**，脱离命名空间后会去找 `/navigate_to_pose`、`/tf`、
-`/referee/*`，结果是什么都收不到（节点会静默空转）。若你们的 nav2 换个命名空间，改这一行即可。
 
-### 4.3 已接入真机启动链路
+### 4.3 随导航启动
 
-`pb2025_nav_bringup/launch/rm_navigation_reality_launch.py` 已加入本节点：
+使用独立裁判输入时，在实车启动命令中设置 `use_goal_decision:=True use_info_relay_bridge:=False`。决策和导航共用命名空间，默认为 `red_standard_robot1`。
 
-```bash
-ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py                  # 默认启动决策
-ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py use_goal_decision:=False   # 临时关闭
-```
-
-- 节点以 `namespace=<namespace>`（默认 `red_standard_robot1`）启动，与 Nav2 同命名空间。
-- **不需要任何 remap**：本节点对 action、referee 话题、`tf` 全部使用相对名，命名空间自动生效
-  （注意 `tf` 用的是相对名 `tf`，而非 tf2_ros 那种绝对的 `/tf`，所以省掉了 `/tf -> tf` 重映射的坑）。
-- 仿真入口 `rm_navigation_simulation_launch.py` **暂未接入**（如需，按同样三处添加即可）。
-- `use_goal_decision` 参数可随时开关本节点；调试仲裁时可临时 `arbitration.enable: false`。
-
-### 4.4 运行前置条件（三条门控，任一不满足就不发目标）
+### 4.4 运行前置条件
 
 1. **Nav2 已就绪**：`navigate_to_pose` action server 必须存在（`autostart=true` 时会自动拉起）。
    节点用 2 Hz 看门狗轮询 `action_server_is_ready()`，就绪前不发任何目标。
-2. **定位已就绪**：必须在 `<namespace>/tf` 上看到 `map -> odom` 变换
-   （由 `small_gicp_relocalization` 在重定位成功后以 20 Hz 广播）。
-   未就绪前本节点**主动不发目标**，避免被 Nav2 拒绝/中止而白白消耗重试预算。
-   若这一步迟迟不就绪，先确认 tf 是否真的在同一命名空间下。
-3. **转发节点已发布输入**：`referee/game_progress` / `referee/current_hp` / `referee/maximum_hp`
-   必须在**同一命名空间**下被发布。⚠️ **当前仓库中尚无这些话题的发布者**，
-   转发节点做出来之前，本节点会一直停在 `WAIT_GAME_START`（无害，但不会有动作）。
+2. 默认启用的 `localization.check_ready` 等待本命名空间的 `map -> odom` 变换。启用
+   `localization.require_verified_start` 后，还要收到本次启动以来的有效 `localization/ready`。
+   定位和决策运行在同一台上位机。决策按 DDS 发送时间检查 2 秒有效期，收到 `false` 立即撤销放行，
+   心跳中断后也会过期。比赛已开始时会保留裁判状态，等待下一次新鲜的 `true`。
+   若 Nav2 拒绝首个 Goal，下一次重试仍需心跳有效。首个自动 Goal 被接受后，本次运行的启动检查完成，
+   后续回血、回中心和人工目标沿用已有流程。重启决策节点会重新等待定位心跳。
+   两个开关分开设置。实车 `config/reality/nav2_params.yaml` 中，
+   `small_gicp_relocalization.ros__parameters.use_known_start` 让定位节点使用已标定的出生位姿并输出核验结果。
+   本包 `config/goal_decision_params.yaml` 的 `localization.require_verified_start`
+   决定比赛首个自动 Goal 是否等待该结果。先单独验收定位，再开启决策侧等待。
+3. 开赛判断依赖 `referee/game_progress`。低血量返航还需要同一命名空间下的 `referee/current_hp` 和 `referee/maximum_hp`。
 4. 另需注意：若 RViz/手柄正在占用 action，本节点会**主动让位**（这是正常行为，不是故障）。
 
 ---
@@ -346,7 +319,9 @@ pb_nav_goal_decision/
 ├── config/
 │   └── goal_decision_params.yaml   # 点位 + 阈值（改地图只改这里）
 ├── include/pb_nav_goal_decision/
-│   └── goal_decision_node.hpp      # 类定义、State 枚举、条件量成员
+│   ├── goal_decision_node.hpp       # 状态机和 Action 客户端
+│   └── start_localization_gate.hpp  # 首次发点前的定位心跳检查
+├── test/                            # 开赛、结算、定位与首个目标的回归测试
 ├── src/
 │   └── goal_decision_node.cpp      # 配置加载 / FSM / action 客户端
 └── launch/
@@ -357,5 +332,5 @@ pb_nav_goal_decision/
 
 ## 六、相关文档
 
-- `../../../../通信规范.md`：本包的输入/输出接口规范（含"为何用 action 而非话题/service"）。
-- `../../../../TODU.md`：设计讨论记录（需求来源、待定问题、实现过程）。
+- [通信规范](../../../../通信规范.md)
+- [场地标定和出生位姿校验](../../../../docs/DEPLOYMENT.md#固定出生位姿校验)

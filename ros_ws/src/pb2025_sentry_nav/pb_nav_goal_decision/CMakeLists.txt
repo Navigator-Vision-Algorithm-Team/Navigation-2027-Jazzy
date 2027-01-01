@@ -6,8 +6,6 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 find_package(ament_cmake REQUIRED)
-# 本发行版(lyrical)的 ament_cmake 不会自动引入 ament_target_dependencies，
-# 需显式 find 这个拆出来的包（标准 ROS 发行版通常不需要）。
 find_package(ament_cmake_target_dependencies REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
@@ -23,10 +21,9 @@ find_package(tf2_msgs REQUIRED)
 
 include_directories(include)
 
-# Build as a composable component (also yields a standalone executable).
+# 同一份源码同时提供组件和独立节点。
 add_library(${PROJECT_NAME} SHARED
   src/goal_decision_node.cpp)
-target_include_directories(${PROJECT_NAME} PRIVATE include)
 ament_target_dependencies(${PROJECT_NAME}
   rclcpp
   rclcpp_action
@@ -52,6 +49,15 @@ install(TARGETS ${PROJECT_NAME}
   RUNTIME DESTINATION bin)
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY launch DESTINATION share/${PROJECT_NAME})
+
+if(BUILD_TESTING)
+  enable_testing()
+  add_executable(test_start_localization_gate test/test_start_localization_gate.cpp)
+  add_test(NAME test_start_localization_gate COMMAND test_start_localization_gate)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_verified_start_process test/test_verified_start_process.py TIMEOUT 60)
+  ament_add_pytest_test(referee_match_phase test/test_referee_match_phase.py TIMEOUT 30)
+endif()
 
 if(NOT WIN32)
   ament_environment_hooks(

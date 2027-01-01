@@ -2,6 +2,7 @@
 适用：MIX-NUC / Ubuntu 24.04 / ROS 2 Jazzy
 正式导航目录：/home/ubuntu/Navigation-2027
 实车参数核对日期：2026-11-14
+通信入口：info_relay（schema 3），更新于 2026-12-10
 
 用途：建立当前场地地图，保存二维地图和三维点云，再用保存的地图检查定位与导航。
 所有命令均在 Ubuntu 终端执行。逐节执行，报错先停下。
@@ -29,31 +30,31 @@ Point-LIO 的工作输出名 scans.pcd 不用手动改配置。
 如需手动重命名已经保存的地图：YAML、PGM、PCD 的名称要对应；如果 PGM 改名，
 YAML 内的 image 字段也必须同步修改。按本文从保存时就设置名称，无需再手动修改 image。
 
-二、准备并启动自瞄通信、建图
+二、启动 info_relay 和建图
 
 终端安排：
-  终端 1：自瞄通信，保持运行。
+  终端 1：info_relay，保持运行。
   终端 2：建图及 RViz；保存二维地图之后才退出。
   终端 3：地图名设置、地图保存、之后的地图导航。
 
 终端变量不跨终端共享。第三节到第七节的命令一直在同一个终端 3 执行。
 如果关闭了终端 3，重新执行第三节，并填写此前保存时的同一个地图名。
-只使用已有地图时：启动本节的自瞄通信，执行第三节，再直接执行第七节。
+只使用已有地图时：启动本节的 info_relay，执行第三节，再直接执行第七节。
 
 启动前退出旧导航、旧建图和单独运行的雷达驱动，每套只运行一个实例。
 模型及 TF 发布器也只保留一套。以下按导航负责机器人模型的方式使用
 use_robot_state_pub:=True；若自瞄已发布同一套机器人模型，需使用 False。
 启动和静止检查期间保持底盘禁止运动；运动前确认自旋为 0，并使用现场已验证的低速设置。
 
-终端 1：启动当前自瞄通信。已经运行则跳过，更新程序后要先 Ctrl+C 退出旧进程。
+终端 1：启动 info_relay。已经运行则跳过，更新程序后要先 Ctrl+C 退出旧进程。
 
 source /opt/ros/jazzy/setup.bash
 export ROS_DOMAIN_ID=0
 export ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
-cd /home/ubuntu/autoaim/RM_Vision_2027
-./build/sentry_multithread ./configs/sentry_example.yaml
+cd /home/ubuntu/autoaim/RM_Vision_2027/info_relay
+./build/info_relay ./configs/info_relay.yaml
 
-串口由自瞄程序管理。不要同时启动旧 rm_serial_driver、serial_node.py 或其他串口测试程序。
+串口由 info_relay 管理。不要同时启动旧 rm_serial_driver、serial_node.py 或其他串口测试程序。
 当前约定：ROS 速度使用 X 前、Y 左；串口包使用正 vx 向前、正 vy 向右。
 通信封包处对 vy 取反一次。wz 的实际正转方向仍需单独验证。
 
@@ -71,8 +72,11 @@ ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
   use_robot_state_pub:=True \
   use_rviz:=True \
   use_goal_decision:=False \
+  use_info_relay_bridge:=True \
+  enable_info_relay_motion:=False \
   params_file:=/home/ubuntu/Navigation-2027/ros_ws/src/pb2025_sentry_nav/pb2025_nav_bringup/config/reality/nav2_params.yaml
 
+建图只开关节反馈，底盘由现场已有的操控方式移动。需要用 RViz 发 Goal 时，按第七节开启转发并检查就绪状态。
 确认点云、地图持续更新，模型位置和朝向与实物相符，再按现场已验证的操控方式慢速覆盖场地。
 出现跳变、重影、定位漂移或通信断连时，先停下排查。
 准备保存时取消 Goal、停稳机器人，之后保持静止。
@@ -173,7 +177,7 @@ ls -lh "$MAP_BASE.yaml" "$MAP_BASE.pgm" "$PCD_DIR/$MAP_NAME.pcd"
 
 七、原终端 3：用本轮地图启动定位与导航
 
-先确认终端 2 的建图已经完全退出，终端 1 自瞄通信继续运行。
+先确认终端 2 的建图已经完全退出，终端 1 的 info_relay 继续运行。
 如果本终端关闭过，先重新执行第三节，把 MAP_NAME 填为实际保存的地图名。
 
 本文直接传入源目录中的地图绝对路径，不需要为了增加地图再次 colcon build。
@@ -190,10 +194,14 @@ if [ -s "$MAP_BASE.yaml" ] && [ -s "$MAP_BASE.pgm" ] && [ -s "$PCD_DIR/$MAP_NAME
     use_robot_state_pub:=True \
     use_rviz:=True \
     use_goal_decision:=False \
+    use_info_relay_bridge:=True \
+    enable_info_relay_motion:=True \
     params_file:="$BRINGUP/config/reality/nav2_params.yaml"
 else
   echo "地图文件缺失或为空，检查 MAP_NAME 和保存结果，暂不启动导航"
 fi
+
+在空闲终端按 docs/实车运行说明.md 第三步核对状态。底盘使能后，确认 info_relay/motion_ready 为 true 再发 Goal。
 
 验证顺序：
 1. 先保持底盘禁止运动，检查二维地图加载、先验点云加载、定位结果及机器人方向。
@@ -209,7 +217,7 @@ fi
 
 八、结束与问题记录
 
-先取消 Goal、确认车辆停稳，再在导航终端按 Ctrl+C；全部结束后再关闭自瞄通信。
+先取消 Goal、确认车辆停稳，再在导航终端按 Ctrl+C；全部结束后再关闭 info_relay。
 记录：日期____ 地图名____ 定位是否稳定____ Goal 结果____ 取消后是否停止____
 
 常见问题：
@@ -225,7 +233,7 @@ fi
 
 1. ROS 2 Humble 改为 Jazzy，每个新终端加载 /opt/ros/jazzy/setup.bash。
 2. /home/ubuntu/navigation_2025 改为正式目录 /home/ubuntu/Navigation-2027。
-3. 旧 rm_serial_driver 启动方式改为当前 sentry_multithread 自瞄通信程序。
+3. 由 info_relay 管理串口。建图只读反馈，已有地图的导航流程开启速度转发。
 4. 保存命令明确使用 /red_standard_robot1/map 和 map_saver/save_map。
 5. 原文多处“地图名”统一为第三节 MAP_NAME；其余命令通过变量引用。
 6. PCD 使用已核对的 scans.pcd 输出名；先保留旧图，再正常退出生成本轮点云。

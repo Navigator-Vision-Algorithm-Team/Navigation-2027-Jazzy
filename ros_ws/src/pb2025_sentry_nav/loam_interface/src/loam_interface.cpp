@@ -53,8 +53,7 @@ LoamInterfaceNode::LoamInterfaceNode(const rclcpp::NodeOptions & options)
 
 void LoamInterfaceNode::pointCloudCallback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
 {
-  // NOTE: Input point cloud message is based on the `lidar_odom`
-  // Here we transform it to the REAL `odom` frame
+  // 点云和雷达位姿用同一个起点，墙面才能和里程计对齐。
   auto out = std::make_shared<sensor_msgs::msg::PointCloud2>();
   pcl_ros::transformPointCloud(odom_frame_, tf_odom_to_lidar_odom_, *msg, *out);
   pcd_pub_->publish(*out);
@@ -62,8 +61,7 @@ void LoamInterfaceNode::pointCloudCallback(const sensor_msgs::msg::PointCloud2::
 
 void LoamInterfaceNode::odometryCallback(const nav_msgs::msg::Odometry::ConstSharedPtr msg)
 {
-  // NOTE: Input odometry message is based on the `lidar_odom`
-  // Here we transform it to the `odom` frame
+  // 只在第一帧取一次安装关系。之后云台转动，里程计原点也要留在原处。
   if (!base_frame_to_lidar_initialized_) {
     try {
       auto tf_stamped = tf_buffer_->lookupTransform(
@@ -78,7 +76,6 @@ void LoamInterfaceNode::odometryCallback(const nav_msgs::msg::Odometry::ConstSha
     }
   }
 
-  // Transform the odometry_msg (based lidar_odom) to the odom frame
   tf2::Transform tf_lidar_odom_to_lidar;
   tf2::fromMsg(msg->pose.pose, tf_lidar_odom_to_lidar);
   tf2::Transform tf_odom_to_lidar = tf_odom_to_lidar_odom_ * tf_lidar_odom_to_lidar;
